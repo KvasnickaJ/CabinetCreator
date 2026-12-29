@@ -121,10 +121,10 @@ function SingleFaceSvg({
 
   return (
     <div
-      className="flex flex-col rounded-lg border border-slate-200 bg-white p-2.5"
+      className="flex min-h-0 flex-col rounded-lg border border-slate-200 bg-white p-2.5"
       data-testid={`cnc-face-view-${face}`}
     >
-      <div className="mb-1.5 flex items-center justify-between text-xs">
+      <div className="mb-1.5 flex shrink-0 items-center justify-between text-xs">
         <span className="font-semibold text-slate-900">
           Plocha: {face}{' '}
           <span className="font-normal text-slate-500">
@@ -136,11 +136,16 @@ function SingleFaceSvg({
         </span>
       </div>
 
-      <div className="max-h-[420px] overflow-auto rounded border border-slate-100 bg-slate-50/40">
+      <div className="relative min-h-0 flex-1 overflow-auto rounded border border-slate-100 bg-slate-50/40">
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
-          style={{ width: `${Math.round(zoom * 100)}%`, minWidth: '100%' }}
-          className="block h-auto bg-white"
+          style={
+            zoom > 1
+              ? { width: `${Math.round(zoom * 100)}%`, height: `${Math.round(zoom * 100)}%` }
+              : undefined
+          }
+          preserveAspectRatio="xMidYMid meet"
+          className="block h-full w-full bg-white"
           role="img"
           aria-label={`CNC pohled ${face} pro dílec ${panel.name}`}
         >
@@ -472,10 +477,10 @@ export function CncPartViewerSvg({
 
   return (
     <section
-      className="flex flex-col space-y-3 p-3"
+      className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden p-3"
       aria-label="CNC SVG náhled dílce"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">
             CNC výkres dílce (truhlarske-prirezy.cz)
@@ -545,14 +550,16 @@ export function CncPartViewerSvg({
         </div>
       </div>
 
-      <ValidationBanner
-        validation={validation}
-        panelId={selectedPanel.id}
-        title={`Validace dílce ${selectedPanel.name}`}
-        compact
-      />
+      <div className="shrink-0">
+        <ValidationBanner
+          validation={validation}
+          panelId={selectedPanel.id}
+          title={`Validace dílce ${selectedPanel.name}`}
+          compact
+        />
+      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px]">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-3 text-slate-700">
           <span className="font-semibold">ABS hrany:</span>
           <span className="inline-flex items-center gap-1">
@@ -583,7 +590,7 @@ export function CncPartViewerSvg({
       </div>
 
       {/* Both Horní (top) and Spodní (bottom) plates side-by-side inside one container with zoom */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2 md:grid-rows-[minmax(0,1fr)]">
         <SingleFaceSvg
           panel={selectedPanel}
           face="Horní"

@@ -6,7 +6,9 @@ import {
   createDefaultProject,
   loadWorkspaceState,
   parseImportedProjectJson,
+  resolveFloorWallDragPosition,
   serializeProjectForExport,
+  snapCabinetPlacement,
   WORKSPACE_STORAGE_KEY,
 } from '../utils/storage';
 
@@ -28,11 +30,19 @@ describe('Cabinet Configurator App UI', () => {
 
     expect(screen.getByRole('heading', { name: 'Konfigurátor skříněk' })).toBeInTheDocument();
     expect(screen.getByLabelText('Název projektu')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Výchozí profil kování')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Profil kování')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Nastavení kování projektu' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Profil kování')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Viditelnost spojů')).not.toBeInTheDocument();
+    expect(screen.queryByText(/bez chyb a kolizí/i)).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Seznam kování' })).toBeInTheDocument();
     expect(screen.getByLabelText('Boční panel nastavení skříňky')).toBeInTheDocument();
+
+    // Open project hardware settings from header; verify no default leg length clutter
+    fireEvent.click(screen.getByRole('button', { name: 'Nastavení kování projektu' }));
+    const hwDialog = screen.getByRole('dialog', { name: 'Nastavení kování projektu' });
+    expect(within(hwDialog).queryByText('Výchozí soklová noha')).not.toBeInTheDocument();
+    fireEvent.click(within(hwDialog).getByRole('button', { name: 'Zavřít' }));
 
     // Overview selector has ONLY 3D pohled and 2D oba pohledy (technical drawing with front & side)
     expect(screen.getByRole('button', { name: '3D pohled' })).toBeInTheDocument();
@@ -44,17 +54,48 @@ describe('Cabinet Configurator App UI', () => {
     expect(threeDSvg).toBeInTheDocument();
     expect(screen.queryByTestId('cnc-face-view-Horní')).not.toBeInTheDocument();
 
-    // Nothing selected initially; clicking a 3D part opens Selected Part Inspector, clicking away deselects
+    // Nothing selected initially; clicking a 3D part shows part joinery/dowels/cam face and hides cabinet settings
     expect(screen.queryByLabelText(/Parametry vybraného dílce/i)).not.toBeInTheDocument();
-    const firstPartGroup = threeDSvg.querySelector('g.cursor-pointer');
-    expect(firstPartGroup).not.toBeNull();
-    if (firstPartGroup) {
-      fireEvent.click(firstPartGroup);
+    expect(screen.getByText('Rozměry a označení skříňky')).toBeInTheDocument();
+    const dnoPartGroup = Array.from(threeDSvg.querySelectorAll('g.cursor-pointer')).find((g) =>
+      g.querySelector('title')?.textContent?.includes('· Dno:'),
+    );
+    expect(dnoPartGroup).toBeDefined();
+    if (dnoPartGroup) {
+      fireEvent.click(dnoPartGroup);
       expect(screen.getByLabelText(/Parametry vybraného dílce/i)).toBeInTheDocument();
       expect(screen.getByLabelText('Směr vláken dílce')).toBeInTheDocument();
+      expect(screen.getByLabelText('Typ spojení dílce')).toBeInTheDocument();
+      expect(screen.getByLabelText('Režim kolíků')).toBeInTheDocument();
+      expect(screen.getByLabelText('Plocha pro matici excentru')).toBeInTheDocument();
+      expect(screen.queryByText('Rozměry a označení skříňky')).not.toBeInTheDocument();
+
+      // Setting cam housing face to Horní displays visible Excentr cam nuts on Dno in 3D view
+      fireEvent.change(screen.getByLabelText('Plocha pro matici excentru'), {
+        target: { value: 'horni' },
+      });
+      expect(
+        threeDSvg.querySelectorAll('[data-connection-kind="excentr"]').length,
+      ).toBeGreaterThan(0);
+      fireEvent.change(screen.getByLabelText('Plocha pro matici excentru'), {
+        target: { value: 'auto' },
+      });
+
       fireEvent.click(threeDSvg);
       expect(screen.queryByLabelText(/Parametry vybraného dílce/i)).not.toBeInTheDocument();
+      expect(screen.getByText('Rozměry a označení skříňky')).toBeInTheDocument();
     }
+
+    // Switching joinery method to Konfirmát shows visible screw heads on outer panel in 3D view
+    fireEvent.change(screen.getByLabelText('Výchozí způsob spojení skříňky'), {
+      target: { value: 'konfirmat' },
+    });
+    expect(
+      threeDSvg.querySelectorAll('[data-connection-kind="konfirmat"]').length,
+    ).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText('Výchozí způsob spojení skříňky'), {
+      target: { value: 'excentr-kolik' },
+    });
 
     fireEvent.click(screen.getByRole('button', { name: '2D oba pohledy' }));
     expect(screen.getByRole('img', { name: /Technický výkres 2D/i })).toBeInTheDocument();
@@ -252,6 +293,16 @@ describe('Cabinet Configurator App UI', () => {
     expect(screen.getByTestId('back-groove-width-auto')).toHaveTextContent('16 mm');
     expect(screen.getByTestId('back-groove-depth-fixed')).toHaveTextContent('12 mm');
 
+    // Enabling polodrážka (falc) locks rabbet width to back thickness (16 mm) and depth to carcass - 6 mm (12 mm)
+    const rabbetCheckbox = screen.getByLabelText('Polodrážka (falc) v hraně') as HTMLInputElement;
+    fireEvent.click(rabbetCheckbox);
+    expect(screen.getByTestId('back-rabbet-width-auto')).toHaveTextContent('16 mm (dle tl. zad)');
+    expect(screen.getByTestId('back-rabbet-depth-auto')).toHaveTextContent(
+      '12 mm (tl. korpusu − 6 mm)',
+    );
+    fireEvent.click(rabbetCheckbox);
+    expect(screen.getByTestId('back-groove-width-auto')).toHaveTextContent('16 mm');
+
     // Switch to CNC view to inspect pink markers, tooltips, and ABS edges
     fireEvent.click(screen.getByRole('button', { name: 'CNC výkres dílce' }));
     const horniView = screen.getByTestId('cnc-face-view-Horní');
@@ -280,7 +331,15 @@ describe('Cabinet Configurator App UI', () => {
     expect(screen.queryByLabelText(/Přední hrana \(mm\)/i)).not.toBeInTheDocument();
     expect(within(horniView).getByText(/H1: 0.45 mm/)).toBeInTheDocument();
 
-    // Switch dowel mode to kolik-installed and verify Order Entry CNC table reflects Kolík 8x35
+    // Select a panel in CNC selector to inspect part joinery params and switch dowel mode
+    const cncPanelSelect = screen.getByLabelText('Dílec:') as HTMLSelectElement;
+    const dnoOption = Array.from(cncPanelSelect.options).find((o) =>
+      o.textContent?.includes('Dno'),
+    );
+    expect(dnoOption).toBeDefined();
+    if (dnoOption) {
+      fireEvent.change(cncPanelSelect, { target: { value: dnoOption.value } });
+    }
     fireEvent.change(screen.getByLabelText('Režim kolíků'), {
       target: { value: 'kolik-installed' },
     });
@@ -292,12 +351,125 @@ describe('Cabinet Configurator App UI', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
     expect(screen.queryByText('M1200015')).not.toBeInTheDocument();
 
-    // Trigger oversize width and verify inline Czech validation alert appears in Configurator & CNC viewer
+    // Return to Configurator tab, deselect part, and verify baseMode / bottomMode constraint
     fireEvent.click(screen.getByRole('tab', { name: 'Konfigurátor a 2D / CNC náhled' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Zrušit výběr' }));
+
+    // Switch baseMode to boky-na-zem and verify bottomMode resets to vložené and naložené is disabled
+    const baseSelect = screen.getByLabelText('Základna') as HTMLSelectElement;
+    const bottomSelect = screen.getByLabelText('Umístění dna') as HTMLSelectElement;
+    fireEvent.change(bottomSelect, { target: { value: 'naložené' } });
+    expect(bottomSelect.value).toBe('naložené');
+    fireEvent.change(baseSelect, { target: { value: 'boky-na-zem' } });
+    expect(bottomSelect.value).toBe('vložené');
+    const overlaidBottomOption = within(bottomSelect).getByRole('option', {
+      name: 'Dno naložené (pod boky)',
+    }) as HTMLOptionElement;
+    expect(overlaidBottomOption.disabled).toBe(true);
+
+    // Switch back to nozky so following validation triggers test cleanly
+    fireEvent.change(baseSelect, { target: { value: 'nozky' } });
+    expect(overlaidBottomOption.disabled).toBe(false);
+
+    // Trigger oversize width and verify inline Czech validation alert appears in Configurator & CNC viewer
     fireEvent.change(screen.getByLabelText('Šířka (mm)'), {
       target: { value: '3500' },
     });
     expect(screen.getAllByText('PANEL_EXCEEDS_MAX_DIMENSIONS').length).toBeGreaterThan(0);
     expect(screen.getAllByText(/překračuje maximální rozměr desky materiálu/i).length).toBeGreaterThan(0);
+  });
+
+  it('snaps cabinets side-by-side and stacked on top in Přehled sestavy and persists placements', () => {
+    const baseBox = {
+      id: 'cab-1',
+      name: 'Spodní skříňka 1',
+      minX: 0,
+      maxX: 600,
+      minY: 0,
+      maxY: 820,
+      minZ: 0,
+      maxZ: 560,
+    };
+
+    // Snap side-by-side next to cab-1 + align Z front/rear
+    const sideSnap = snapCabinetPlacement({
+      movingSize: { widthMm: 500, heightMm: 820, depthMm: 560 },
+      raw: { xMm: 582, yMm: 0, zMm: 14, rotationDeg: 0 },
+      others: [baseBox],
+      axisMode: 'xz',
+      snapEnabled: true,
+    });
+    expect(sideSnap.placement.xMm).toBe(600);
+    expect(sideSnap.placement.zMm).toBe(0);
+    expect(sideSnap.guides.some((g) => g.axis === 'x' && g.valueMm === 600)).toBe(true);
+
+    // Snap vertically on top of cab-1 + align left edge X=0
+    const topSnap = snapCabinetPlacement({
+      movingSize: { widthMm: 600, heightMm: 720, depthMm: 320 },
+      raw: { xMm: 12, yMm: 805, zMm: 0, rotationDeg: 0 },
+      others: [baseBox],
+      axisMode: 'xy',
+      snapEnabled: true,
+    });
+    expect(topSnap.placement.xMm).toBe(0);
+    expect(topSnap.placement.yMm).toBe(820);
+    expect(topSnap.guides.some((g) => g.axis === 'y' && g.valueMm === 820)).toBe(true);
+
+    // Push cabinet past the rear wall (Z = 0) -> transitions to climbing UP the wall onto cab-1
+    const wallPush = resolveFloorWallDragPosition({
+      startPlacement: { xMm: 10, yMm: 0, zMm: 100, rotationDeg: 0 },
+      grabOffset: { x: 0, y: 0, z: 0 },
+      hitFloor: { x: 10, z: -80 },
+      hitWall: { x: 10, y: 810 },
+    });
+    expect(wallPush.wallClimbed).toBe(true);
+    expect(wallPush.rawZ).toBe(0);
+    expect(wallPush.effectiveAxis).toBe('xy');
+    const wallClimbedSnap = snapCabinetPlacement({
+      movingSize: { widthMm: 600, heightMm: 720, depthMm: 320 },
+      raw: {
+        xMm: wallPush.rawX,
+        yMm: wallPush.rawY,
+        zMm: wallPush.rawZ,
+        rotationDeg: 0,
+      },
+      others: [baseBox],
+      axisMode: wallPush.effectiveAxis,
+      snapEnabled: true,
+    });
+    expect(wallClimbedSnap.placement).toEqual({
+      xMm: 0,
+      yMm: 820,
+      zMm: 0,
+      rotationDeg: 0,
+    });
+
+    // UI flow: setting quantity=2 renders 2 separate instances in Přehled sestavy
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Přehled sestavy' }));
+    expect(screen.getByText(/Sestava: Š 600 × V 820 × H 560 mm \(1 ks\)/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Počet ks'), { target: { value: '2' } });
+    expect(screen.getByText(/Sestava: Š 1200 × V 820 × H 560 mm \(2 ks\)/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '#1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '#2' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '#2' }));
+    expect((screen.getByLabelText('Pozice X v sestavě (mm)') as HTMLInputElement).value).toBe(
+      '600',
+    );
+
+    fireEvent.change(screen.getByLabelText('Výška Y v sestavě (mm)'), {
+      target: { value: '820' },
+    });
+    fireEvent.change(screen.getByLabelText('Pozice X v sestavě (mm)'), {
+      target: { value: '0' },
+    });
+    expect(screen.getByText(/Sestava: Š 600 × V 1640 × H 560 mm \(2 ks\)/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Otočit \+90°/ }));
+    expect(screen.getByRole('button', { name: /Otočit \+90° \(90°\)/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Srovnat do řady' }));
+    expect((screen.getByLabelText('Výška Y v sestavě (mm)') as HTMLInputElement).value).toBe('0');
   });
 });

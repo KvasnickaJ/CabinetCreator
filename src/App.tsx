@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CabinetList } from './components/CabinetList';
-import { CabinetPreview2D, type PreviewViewMode } from './components/CabinetPreview2D';
+import {
+  CabinetPreview2D,
+  type PreviewViewMode,
+  SetAssemblyPreview,
+} from './components/CabinetPreview2D';
 import { CarcassConfigForm } from './components/CarcassConfigForm';
 import { CncPartViewerSvg } from './components/CncPartViewerSvg';
 import { HardwareBomTab } from './components/HardwareBomTab';
@@ -16,18 +20,23 @@ import {
 import type { CabinetConfig, HardwareProfile, MaterialItem, Project } from './types/cabinet';
 import { computeWholeBoardTotals, formatCurrencyCz } from './utils/clipboard';
 import {
+  arrangeCabinetsInRow,
+  type CabinetPlacement,
+  computeAutoRabbetDimensions,
   createDefaultCabinet,
   createDefaultWorkspaceState,
   duplicateCabinet,
+  ensureCabinetPlacements,
   loadWorkspaceState,
   parseImportedProjectJson,
   saveWorkspaceState,
   serializeProjectForExport,
+  syncCabinetAutoBackParams,
   type WorkspaceState,
 } from './utils/storage';
 
 type MainTab = 'configurator' | 'order' | 'bom';
-type CanvasMode = 'overview' | 'cnc';
+type CanvasMode = 'overview' | 'set' | 'cnc';
 
 export default function App() {
   const materials = useMemo(() => getDefaultMaterialsCatalog(), []);
@@ -52,14 +61,29 @@ export default function App() {
     saveWorkspaceState(workspace);
   }, [workspace]);
 
+  const effectiveProject = useMemo(
+    () => ({
+      ...workspace.project,
+      cabinets: workspace.project.cabinets.map((cab) =>
+        syncCabinetAutoBackParams(cab, materials),
+      ),
+    }),
+    [workspace.project, materials],
+  );
+
+  const cabinetPlacements = useMemo(
+    () => ensureCabinetPlacements(effectiveProject.cabinets, workspace.cabinetPlacements),
+    [effectiveProject.cabinets, workspace.cabinetPlacements],
+  );
+
   const calculation = useMemo(
     () =>
-      calculateProject(workspace.project, {
+      calculateProject(effectiveProject, {
         materials,
         hardware: hardwareCatalog,
         profiles: workspace.hardwareProfiles,
       }),
-    [workspace.project, workspace.hardwareProfiles, materials, hardwareCatalog],
+    [effectiveProject, workspace.hardwareProfiles, materials, hardwareCatalog],
   );
 
   const wholeTotals = useMemo(() => computeWholeBoardTotals(calculation.bom), [calculation.bom]);
@@ -77,13 +101,34 @@ export default function App() {
     : '';
 
   const updateProject = (updater: (prev: Project) => Project, nextSelectedCabinetId?: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      project: {
+    setWorkspace((prev) => {
+      const nextProject = {
         ...updater(prev.project),
         updatedAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        project: nextProject,
+        selectedCabinetId: nextSelectedCabinetId ?? prev.selectedCabinetId,
+        cabinetPlacements: ensureCabinetPlacements(nextProject.cabinets, prev.cabinetPlacements),
+      };
+    });
+  };
+
+  const handleChangePlacement = (cabinetId: string, placement: CabinetPlacement) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      cabinetPlacements: {
+        ...ensureCabinetPlacements(prev.project.cabinets, prev.cabinetPlacements),
+        [cabinetId]: placement,
       },
-      selectedCabinetId: nextSelectedCabinetId ?? prev.selectedCabinetId,
+    }));
+  };
+
+  const handleArrangeCabinetsInRow = () => {
+    setWorkspace((prev) => ({
+      ...prev,
+      cabinetPlacements: arrangeCabinetsInRow(prev.project.cabinets, prev.cabinetPlacements),
     }));
   };
 
@@ -146,7 +191,11 @@ export default function App() {
   };
 
   const handleExportJson = () => {
-    const json = serializeProjectForExport(workspace.project, workspace.hardwareProfiles);
+    const json = serializeProjectForExport(
+      effectiveProject,
+      workspace.hardwareProfiles,
+      cabinetPlacements,
+    );
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const safeName =
@@ -174,6 +223,7 @@ export default function App() {
         project: imported.project,
         hardwareProfiles: imported.hardwareProfiles,
         selectedCabinetId: imported.project.cabinets[0].id,
+        cabinetPlacements: imported.cabinetPlacements,
       });
       setImportStatus({ kind: 'ok', text: `Načteno: ${file.name}` });
     } catch (err) {
@@ -191,12 +241,25 @@ export default function App() {
 
   const handleSelectMaterial = (material: MaterialItem) => {
     if (materialPickerTarget === 'carcass') {
+      const { rabbetWidthMm, rabbetDepthMm } = computeAutoRabbetDimensions(
+        material.thicknessMm,
+        activeCabinetCalc.backMaterial.thicknessMm,
+      );
       handleUpdateCabinet({
         ...activeCabinet,
         carcassMaterialId: material.id,
         frontMaterialId: material.id,
+        back: {
+          ...activeCabinet.back,
+          rabbetWidthMm,
+          rabbetDepthMm,
+        },
       });
     } else if (materialPickerTarget === 'back') {
+      const { rabbetWidthMm, rabbetDepthMm } = computeAutoRabbetDimensions(
+        activeCabinetCalc.carcassMaterial.thicknessMm,
+        material.thicknessMm,
+      );
       handleUpdateCabinet({
         ...activeCabinet,
         backMaterialId: material.id,
@@ -205,33 +268,31 @@ export default function App() {
           materialId: material.id,
           grooveWidthMm: material.thicknessMm,
           grooveDepthMm: 12,
+          rabbetWidthMm,
+          rabbetDepthMm,
         },
       });
     }
   };
 
-  const handleSaveHardwareProfile = (updatedProfile: HardwareProfile, applyToCabinet: boolean) => {
+  const handleSaveHardwareProfile = (updatedProfile: HardwareProfile, applyToAll: boolean) => {
     setWorkspace((prev) => {
       const exists = prev.hardwareProfiles.some((p) => p.id === updatedProfile.id);
       const nextProfiles = exists
         ? prev.hardwareProfiles.map((p) => (p.id === updatedProfile.id ? updatedProfile : p))
         : [...prev.hardwareProfiles, updatedProfile];
 
-      const nextCabinets = applyToCabinet
-        ? prev.project.cabinets.map((cab) =>
-            cab.id === activeCabinet.id
-              ? {
-                  ...cab,
-                  hardwareProfileId: updatedProfile.id,
-                  joinery: {
-                    ...cab.joinery,
-                    hardwareProfileId: updatedProfile.id,
-                    dowelEdgeDepthMm: updatedProfile.defaultDowelEdgeDepthMm,
-                    fastenerDowelSpacingMm: updatedProfile.system32PitchMm,
-                  },
-                }
-              : cab,
-          )
+      const nextCabinets = applyToAll
+        ? prev.project.cabinets.map((cab) => ({
+            ...cab,
+            hardwareProfileId: updatedProfile.id,
+            joinery: {
+              ...cab.joinery,
+              hardwareProfileId: updatedProfile.id,
+              dowelEdgeDepthMm: updatedProfile.defaultDowelEdgeDepthMm,
+              fastenerDowelSpacingMm: updatedProfile.system32PitchMm,
+            },
+          }))
         : prev.project.cabinets;
 
       return {
@@ -239,6 +300,9 @@ export default function App() {
         hardwareProfiles: nextProfiles,
         project: {
           ...prev.project,
+          defaultHardwareProfileId: applyToAll
+            ? updatedProfile.id
+            : prev.project.defaultHardwareProfileId,
           cabinets: nextCabinets,
           updatedAt: new Date().toISOString(),
         },
@@ -248,10 +312,18 @@ export default function App() {
 
   const totalPieces = calculation.cutList.reduce((acc, item) => acc + item.quantity, 0);
 
+  const isConfiguratorTab = activeTab === 'configurator';
+
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
+    <div
+      className={
+        isConfiguratorTab
+          ? 'flex min-h-screen flex-col bg-slate-100 text-slate-900 lg:h-dvh lg:overflow-hidden'
+          : 'flex min-h-screen flex-col bg-slate-100 text-slate-900'
+      }
+    >
       {/* Row 1: Set Name + Main Section Selector + Project JSON Actions */}
-      <header className="border-b border-slate-300 bg-white">
+      <header className="shrink-0 border-b border-slate-300 bg-white">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:px-4">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="sr-only">Konfigurátor skříněk</h1>
@@ -319,6 +391,13 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setIsHardwareModalOpen(true)}
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Nastavení kování projektu
+            </button>
             <button
               type="button"
               onClick={handleExportJson}
@@ -424,11 +503,15 @@ export default function App() {
         onDeleteCabinet={handleDeleteCabinet}
       />
 
-      <main className="mx-auto max-w-[1600px] px-3 pb-4 sm:px-4">
+      <main
+        className={`mx-auto flex w-full max-w-[1600px] flex-1 flex-col px-3 pb-3 sm:px-4 ${
+          isConfiguratorTab ? 'lg:min-h-0' : ''
+        }`}
+      >
         {activeTab === 'configurator' && (
-          <div className="overflow-hidden rounded-b-xl rounded-tr-xl border border-slate-300 bg-white shadow-xs">
+          <div className="flex flex-1 flex-col overflow-hidden rounded-b-xl rounded-tr-xl border border-slate-300 bg-white shadow-xs lg:min-h-0">
             {/* Fusion 360-style Viewport & Inspector Header */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/80 px-3 py-1.5 text-xs">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/80 px-3 py-1.5 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <div
                   className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5"
@@ -446,6 +529,21 @@ export default function App() {
                     }`}
                   >
                     Přehled skříňky
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={canvasMode === 'set'}
+                    onClick={() => {
+                      setCanvasMode('set');
+                      setSelectedPanelId('');
+                    }}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                      canvasMode === 'set'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Přehled sestavy
                   </button>
                   <button
                     type="button"
@@ -511,8 +609,8 @@ export default function App() {
             </div>
 
             {/* Unified Viewport + Docked Right Inspector */}
-            <div className="flex flex-col lg:flex-row">
-              <div className="min-w-0 flex-1 bg-slate-50/70">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+              <div className="flex h-[min(62dvh,520px)] min-h-[280px] min-w-0 flex-col overflow-hidden bg-slate-50/70 lg:h-full lg:min-h-0 lg:flex-1">
                 {canvasMode === 'overview' ? (
                   <CabinetPreview2D
                     calculation={activeCabinetCalc}
@@ -520,6 +618,18 @@ export default function App() {
                     onSelectPanel={(panelId) => setSelectedPanelId(panelId)}
                     viewMode={overviewMode}
                     onViewModeChange={setOverviewMode}
+                  />
+                ) : canvasMode === 'set' ? (
+                  <SetAssemblyPreview
+                    cabinets={calculation.cabinets}
+                    placements={cabinetPlacements}
+                    selectedCabinetId={activeCabinet.id}
+                    onSelectCabinet={(cabId) => {
+                      setWorkspace((prev) => ({ ...prev, selectedCabinetId: cabId }));
+                      setSelectedPanelId('');
+                    }}
+                    onChangePlacement={handleChangePlacement}
+                    onArrangeInRow={handleArrangeCabinetsInRow}
                   />
                 ) : (
                   <CncPartViewerSvg
@@ -530,36 +640,37 @@ export default function App() {
                   />
                 )}
 
-                <div className="border-t border-slate-200 bg-white px-3 py-2">
-                  <ValidationBanner
-                    validation={activeCabinetCalc.validation}
-                    cabinetId={activeCabinet.id}
-                    title={`Kontrola skříňky „${activeCabinet.name}“`}
-                    onSelectPanel={(panelId) => {
-                      setSelectedPanelId(panelId);
-                      setCanvasMode('cnc');
-                    }}
-                  />
-                </div>
+                {activeCabinetCalc.validation.issues.length > 0 && (
+                  <div className="max-h-36 shrink-0 overflow-y-auto border-t border-slate-200 bg-white px-3 py-2">
+                    <ValidationBanner
+                      validation={activeCabinetCalc.validation}
+                      cabinetId={activeCabinet.id}
+                      title={`Kontrola skříňky „${activeCabinet.name}“`}
+                      compact
+                      onSelectPanel={(panelId) => {
+                        setSelectedPanelId(panelId);
+                        setCanvasMode('cnc');
+                      }}
+                    />
+                  </div>
+                )}
               </div>
 
               {isInspectorOpen && (
                 <aside
                   aria-label="Boční panel nastavení skříňky"
-                  className="w-full shrink-0 border-t border-slate-200 bg-slate-50/90 lg:max-h-[calc(100vh-148px)] lg:w-[410px] lg:overflow-y-auto lg:border-t-0 lg:border-l xl:w-[440px]"
+                  className="w-full shrink-0 border-t border-slate-200 bg-slate-50/90 lg:h-full lg:min-h-0 lg:w-[410px] lg:overflow-y-auto lg:border-t-0 lg:border-l xl:w-[440px]"
                 >
                   <CarcassConfigForm
                     cabinet={activeCabinet}
                     carcassMaterial={activeCabinetCalc.carcassMaterial}
                     backMaterial={activeCabinetCalc.backMaterial}
                     calculatedPanels={activeCabinetCalc.panels}
-                    hardwareProfiles={workspace.hardwareProfiles}
                     selectedPanelId={effectiveSelectedPanelId}
                     onClearSelectedPanel={() => setSelectedPanelId('')}
                     onChange={handleUpdateCabinet}
                     onOpenCarcassMaterialPicker={() => setMaterialPickerTarget('carcass')}
                     onOpenBackMaterialPicker={() => setMaterialPickerTarget('back')}
-                    onOpenHardwareModal={() => setIsHardwareModalOpen(true)}
                   />
                 </aside>
               )}
@@ -614,9 +725,7 @@ export default function App() {
       <HardwareSettingsModal
         isOpen={isHardwareModalOpen}
         profiles={workspace.hardwareProfiles}
-        activeProfileId={
-          activeCabinet.joinery.hardwareProfileId ?? activeCabinet.hardwareProfileId
-        }
+        activeProfileId={workspace.project.defaultHardwareProfileId}
         hardwareCatalog={hardwareCatalog}
         onSaveProfile={handleSaveHardwareProfile}
         onClose={() => setIsHardwareModalOpen(false)}

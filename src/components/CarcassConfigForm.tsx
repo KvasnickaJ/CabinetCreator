@@ -4,6 +4,7 @@ import {
   PLINTH_LEG_HEIGHT_BY_CODE,
 } from '../data/hardwareProfiles';
 import type { CalculatedPanel } from '../engine';
+import { computeAutoRabbetDimensions } from '../utils/storage';
 import type {
   BackMode,
   BaseMode,
@@ -14,7 +15,6 @@ import type {
   DowelMode,
   EdgeBandingSpec,
   EdgeBandingThicknessMm,
-  HardwareProfile,
   JoineryMethod,
   JointVisibility,
   MaterialItem,
@@ -29,13 +29,11 @@ interface CarcassConfigFormProps {
   carcassMaterial: MaterialItem;
   backMaterial: MaterialItem;
   calculatedPanels: CalculatedPanel[];
-  hardwareProfiles: HardwareProfile[];
   selectedPanelId?: string;
   onClearSelectedPanel?: () => void;
   onChange: (updated: CabinetConfig) => void;
   onOpenCarcassMaterialPicker: () => void;
   onOpenBackMaterialPicker: () => void;
-  onOpenHardwareModal: () => void;
 }
 
 const EDGE_OPTIONS: EdgeBandingThicknessMm[] = [0, 0.4, 0.45, 1, 2];
@@ -73,13 +71,11 @@ export function CarcassConfigForm({
   carcassMaterial,
   backMaterial,
   calculatedPanels,
-  hardwareProfiles,
   selectedPanelId,
   onClearSelectedPanel,
   onChange,
   onOpenCarcassMaterialPicker,
   onOpenBackMaterialPicker,
-  onOpenHardwareModal,
 }: CarcassConfigFormProps) {
   const [selectedEdgePanelKey, setSelectedEdgePanelKey] = useState<string>('bok-levy');
   const [forceCustomAbsCabId, setForceCustomAbsCabId] = useState<string | null>(null);
@@ -180,10 +176,53 @@ export function CarcassConfigForm({
     return true;
   });
 
+  const selectedPanelJoints = selectedEntry
+    ? visibleJoints.filter((joint) => {
+        const key = selectedEntry.key;
+        if (key === 'bok-levy') return joint.id.endsWith('-levy');
+        if (key === 'bok-pravy') return joint.id.endsWith('-pravy');
+        if (key === 'dno') return joint.id.startsWith('dno-');
+        if (key === 'puda') return joint.id.startsWith('puda-');
+        if (key === 'trnoz-predni') return joint.id.startsWith('trnoz-predni-');
+        if (key === 'trnoz-zadni') return joint.id.startsWith('trnoz-zadni-');
+        return false;
+      })
+    : [];
+
+  const selectedPanelJoinerySummary: 'DEFAULT' | JointVisibility | 'MIXED' = (() => {
+    if (selectedPanelJoints.length === 0) return 'DEFAULT';
+    const values = selectedPanelJoints.map(
+      (j) => cabinet.joinery.jointVisibilityOverrides?.[j.id] ?? 'DEFAULT',
+    );
+    const first = values[0];
+    if (values.every((v) => v === first)) return first;
+    return 'MIXED';
+  })();
+
+  const defaultCabinetMethodLabel =
+    cabinet.joinery.method === 'konfirmat'
+      ? 'Konfirmát + kolík'
+      : cabinet.joinery.method === 'kolik'
+        ? 'Pouze kolíky 8×35'
+        : 'Excentr + kolík';
+
+  const handlePanelJoineryTypeChange = (nextVal: string) => {
+    if (selectedPanelJoints.length === 0) return;
+    const nextOverrides = { ...(cabinet.joinery.jointVisibilityOverrides ?? {}) };
+    for (const j of selectedPanelJoints) {
+      if (nextVal === 'DEFAULT') {
+        delete nextOverrides[j.id];
+      } else if (nextVal === 'Viditelná' || nextVal === 'Skrytá') {
+        nextOverrides[j.id] = nextVal;
+      }
+    }
+    updateJoinery({ jointVisibilityOverrides: nextOverrides });
+  };
+
   return (
     <div className="space-y-2.5 p-2.5 text-xs">
-      {/* 0. Kontextový inspektor vybraného dílce */}
-      {selectedEntry && (
+      {/* 0. Kontextový inspektor vybraného dílce (nahrazuje parametry celé skříňky) */}
+      {selectedEntry ? (
         <section
           aria-label={`Parametry vybraného dílce ${selectedEntry.panel.name}`}
           className="rounded-lg border-2 border-emerald-500 bg-emerald-50/60 p-3"
@@ -249,15 +288,27 @@ export function CarcassConfigForm({
                 </label>
                 <select
                   id="selected-panel-bottom-mode"
-                  value={cabinet.bottomMode ?? 'vložené'}
-                  onChange={(e) =>
-                    onChange({ ...cabinet, bottomMode: e.target.value as BottomMode })
+                  value={
+                    cabinet.baseMode === 'boky-na-zem'
+                      ? 'vložené'
+                      : (cabinet.bottomMode ?? 'vložené')
                   }
+                  onChange={(e) => {
+                    if (cabinet.baseMode === 'boky-na-zem') return;
+                    onChange({ ...cabinet, bottomMode: e.target.value as BottomMode });
+                  }}
                   className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                 >
                   <option value="vložené">Dno vložené (mezi boky)</option>
-                  <option value="naložené">Dno naložené (pod boky)</option>
+                  <option value="naložené" disabled={cabinet.baseMode === 'boky-na-zem'}>
+                    Dno naložené (pod boky)
+                  </option>
                 </select>
+                {cabinet.baseMode === 'boky-na-zem' && (
+                  <p className="mt-0.5 text-[10px] text-slate-500">
+                    Při „Boky na zem“ je dno vždy vložené mezi boky.
+                  </p>
+                )}
               </div>
             )}
 
@@ -372,6 +423,140 @@ export function CarcassConfigForm({
             )}
           </div>
 
+          {/* Per-part CNC joinery settings */}
+          {selectedPanelJoints.length > 0 && (
+            <div className="mt-2.5 border-t border-emerald-200/80 pt-2">
+              <div className="font-semibold text-slate-800">Spojení a vrtání dílce (CNC)</div>
+              <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label
+                    className="block font-medium text-slate-700"
+                    htmlFor="selected-panel-joinery-type"
+                  >
+                    Typ spojení dílce
+                  </label>
+                  <select
+                    id="selected-panel-joinery-type"
+                    value={selectedPanelJoinerySummary}
+                    onChange={(e) => handlePanelJoineryTypeChange(e.target.value)}
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    <option value="DEFAULT">Výchozí ({defaultCabinetMethodLabel})</option>
+                    <option value="Viditelná">Excentr + kolík</option>
+                    <option value="Skrytá">Konfirmát + kolík</option>
+                    {selectedPanelJoinerySummary === 'MIXED' && (
+                      <option value="MIXED" disabled>
+                        Různé podle jednotlivých rohů
+                      </option>
+                    )}
+                  </select>
+                </div>
+
+                {selectedPanelJoints.length > 1 && (
+                  <div className="grid grid-cols-2 gap-1.5 sm:col-span-2">
+                    {selectedPanelJoints.map((joint) => {
+                      const current =
+                        cabinet.joinery.jointVisibilityOverrides?.[joint.id] ?? 'DEFAULT';
+                      return (
+                        <div key={joint.id}>
+                          <label
+                            className="block text-[10px] text-slate-600"
+                            htmlFor={`selected-joint-${joint.id}`}
+                          >
+                            {joint.label}
+                          </label>
+                          <select
+                            id={`selected-joint-${joint.id}`}
+                            value={current}
+                            onChange={(e) => {
+                              const nextOverrides = {
+                                ...(cabinet.joinery.jointVisibilityOverrides ?? {}),
+                              };
+                              if (e.target.value === 'DEFAULT') {
+                                delete nextOverrides[joint.id];
+                              } else {
+                                nextOverrides[joint.id] = e.target.value as JointVisibility;
+                              }
+                              updateJoinery({ jointVisibilityOverrides: nextOverrides });
+                            }}
+                            className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px]"
+                          >
+                            <option value="DEFAULT">Výchozí</option>
+                            <option value="Viditelná">Excentr</option>
+                            <option value="Skrytá">Konfirmát</option>
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    className="block font-medium text-slate-700"
+                    htmlFor="selected-panel-dowel-mode"
+                  >
+                    Režim kolíků
+                  </label>
+                  <select
+                    id="selected-panel-dowel-mode"
+                    value={cabinet.joinery.dowelMode}
+                    onChange={(e) => updateJoinery({ dowelMode: e.target.value as DowelMode })}
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    <option value="kolik-separate">Kolíky zvlášť (kapsa „Jen vrtání“)</option>
+                    <option value="kolik-installed">Kolíky nalisované („Kolík 8x35“)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    className="block font-medium text-slate-700"
+                    htmlFor="selected-panel-dowel-depth"
+                  >
+                    Hloubka kapsy kolíku (mm)
+                  </label>
+                  <input
+                    id="selected-panel-dowel-depth"
+                    type="number"
+                    min={15}
+                    max={60}
+                    step={1}
+                    disabled={cabinet.joinery.dowelMode === 'kolik-installed'}
+                    value={cabinet.joinery.dowelEdgeDepthMm}
+                    onChange={(e) =>
+                      updateJoinery({ dowelEdgeDepthMm: Math.max(10, Number(e.target.value) || 29) })
+                    }
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums disabled:opacity-50"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    className="block font-medium text-slate-700"
+                    htmlFor="selected-panel-cam-face"
+                  >
+                    Plocha pro matici excentru
+                  </label>
+                  <select
+                    id="selected-panel-cam-face"
+                    value={cabinet.joinery.camHousingFaceMode ?? 'auto'}
+                    onChange={(e) =>
+                      updateJoinery({
+                        camHousingFaceMode: e.target.value as 'auto' | 'horni' | 'spodni',
+                      })
+                    }
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    <option value="auto">Automaticky (Dno Spodní, jinak Horní)</option>
+                    <option value="horni">Vždy Horní</option>
+                    <option value="spodni">Vždy Spodní</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Per-part ABS edges directly editable */}
           <div className="mt-2.5 border-t border-emerald-200/80 pt-2">
             <div className="flex items-center justify-between">
@@ -427,39 +612,43 @@ export function CarcassConfigForm({
           {/* Material section for selected part */}
           <div className="mt-2.5 border-t border-emerald-200/80 pt-2">
             {selectedEntry.panel.role === 'zada' ? (
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[10px] font-semibold uppercase text-slate-500">
-                    Materiál zad (samostatný)
+              <div className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase text-slate-500">
+                      Materiál zad (samostatný)
+                    </div>
+                    <div className="font-semibold text-slate-900">{backMaterial.name}</div>
                   </div>
-                  <div className="font-semibold text-slate-900">{backMaterial.name}</div>
+                  <MaterialSampleSwatches material={backMaterial} size="sm" />
                 </div>
                 <button
                   type="button"
                   onClick={onOpenBackMaterialPicker}
-                  className="shrink-0 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
                 >
                   Změnit materiál zad dílce
                 </button>
               </div>
             ) : (
-              <div>
-                <div className="flex items-center justify-between gap-2">
+              <div className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-[10px] font-semibold uppercase text-slate-500">
                       Materiál dílce (sdílený korpus)
                     </div>
                     <div className="font-semibold text-slate-900">{carcassMaterial.name}</div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onOpenCarcassMaterialPicker}
-                    className="shrink-0 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
-                  >
-                    Změnit materiál korpusu dílce
-                  </button>
+                  <MaterialSampleSwatches material={carcassMaterial} size="sm" />
                 </div>
-                <p className="mt-1 text-[10px] text-slate-600">
+                <button
+                  type="button"
+                  onClick={onOpenCarcassMaterialPicker}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
+                >
+                  Změnit materiál korpusu dílce
+                </button>
+                <p className="text-[10px] text-slate-600">
                   Samostatný jiný materiál jen pro jeden dílec korpusu zatím výpočetní jádro
                   nepodporuje (vyžaduje rozšíření mimo Part 03).
                 </p>
@@ -467,79 +656,84 @@ export function CarcassConfigForm({
             )}
           </div>
         </section>
-      )}
-
+      ) : (
+      <>
       {/* 1. Rozměry a množství */}
       <section className="rounded-lg border border-slate-200 bg-white p-3">
         <h3 className="text-sm font-semibold text-slate-900">Rozměry a označení skříňky</h3>
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <div className="col-span-2">
-            <label className="block font-medium text-slate-600" htmlFor="cab-name">
-              Název skříňky
-            </label>
-            <input
-              id="cab-name"
-              type="text"
-              value={cabinet.name}
-              onChange={(e) => onChange({ ...cabinet, name: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
-            />
+        <div className="mt-2.5 space-y-2.5">
+          <div className="grid grid-cols-4 gap-2.5">
+            <div className="col-span-3">
+              <label className="block font-medium text-slate-600" htmlFor="cab-name">
+                Název skříňky
+              </label>
+              <input
+                id="cab-name"
+                type="text"
+                value={cabinet.name}
+                onChange={(e) => onChange({ ...cabinet, name: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
+              />
+            </div>
+            <div className="col-span-1">
+              <label className="block whitespace-nowrap font-medium text-slate-600" htmlFor="cab-qty">
+                Počet ks
+              </label>
+              <input
+                id="cab-qty"
+                type="number"
+                min={1}
+                step={1}
+                value={cabinet.quantity}
+                onChange={(e) => updateNumberField('quantity', e.target.value, 1)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums text-slate-900"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block font-medium text-slate-600" htmlFor="cab-qty">
-              Počet ks
-            </label>
-            <input
-              id="cab-qty"
-              type="number"
-              min={1}
-              step={1}
-              value={cabinet.quantity}
-              onChange={(e) => updateNumberField('quantity', e.target.value, 1)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums text-slate-900"
-            />
-          </div>
-          <div>
-            <label className="block font-medium text-slate-600" htmlFor="cab-width">
-              Šířka (mm)
-            </label>
-            <input
-              id="cab-width"
-              type="number"
-              min={100}
-              step={1}
-              value={cabinet.widthMm}
-              onChange={(e) => updateNumberField('widthMm', e.target.value, 1)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums text-slate-900"
-            />
-          </div>
-          <div>
-            <label className="block font-medium text-slate-600" htmlFor="cab-height">
-              Výška (mm)
-            </label>
-            <input
-              id="cab-height"
-              type="number"
-              min={100}
-              step={1}
-              value={cabinet.heightMm}
-              onChange={(e) => updateNumberField('heightMm', e.target.value, 1)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums text-slate-900"
-            />
-          </div>
-          <div>
-            <label className="block font-medium text-slate-600" htmlFor="cab-depth">
-              Hloubka (mm)
-            </label>
-            <input
-              id="cab-depth"
-              type="number"
-              min={100}
-              step={1}
-              value={cabinet.depthMm}
-              onChange={(e) => updateNumberField('depthMm', e.target.value, 1)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums text-slate-900"
-            />
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <div>
+              <label className="block whitespace-nowrap font-medium text-slate-600" htmlFor="cab-width">
+                Šířka (mm)
+              </label>
+              <input
+                id="cab-width"
+                type="number"
+                min={100}
+                step={1}
+                value={cabinet.widthMm}
+                onChange={(e) => updateNumberField('widthMm', e.target.value, 1)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block whitespace-nowrap font-medium text-slate-600" htmlFor="cab-height">
+                Výška (mm)
+              </label>
+              <input
+                id="cab-height"
+                type="number"
+                min={100}
+                step={1}
+                value={cabinet.heightMm}
+                onChange={(e) => updateNumberField('heightMm', e.target.value, 1)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block whitespace-nowrap font-medium text-slate-600" htmlFor="cab-depth">
+                Hloubka (mm)
+              </label>
+              <input
+                id="cab-depth"
+                type="number"
+                min={100}
+                step={1}
+                value={cabinet.depthMm}
+                onChange={(e) => updateNumberField('depthMm', e.target.value, 1)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums text-slate-900"
+              />
+            </div>
           </div>
         </div>
       </section>
@@ -547,11 +741,11 @@ export function CarcassConfigForm({
       {/* 2. Materiály */}
       <section className="rounded-lg border border-slate-200 bg-white p-3">
         <h3 className="text-sm font-semibold text-slate-900">Materiál korpusu a zad</h3>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="mt-2.5 grid grid-cols-1 gap-2.5">
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <div className="text-[11px] font-medium uppercase text-slate-500">Korpus (boky, dno, půda)</div>
-            <div className="mt-2 flex items-start justify-between gap-2.5">
-              <div>
+            <div className="mt-1.5 flex items-start justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
                 <div className="text-sm font-semibold text-slate-900">{carcassMaterial.name}</div>
                 <div className="mt-0.5 text-slate-600">
                   {carcassMaterial.category} · tl. {carcassMaterial.thicknessMm} mm ·{' '}
@@ -563,7 +757,9 @@ export function CarcassConfigForm({
                   )}
                 </div>
               </div>
-              <MaterialSampleSwatches material={carcassMaterial} size="sm" />
+              <div className="shrink-0">
+                <MaterialSampleSwatches material={carcassMaterial} size="sm" />
+              </div>
             </div>
             <button
               type="button"
@@ -576,8 +772,8 @@ export function CarcassConfigForm({
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <div className="text-[11px] font-medium uppercase text-slate-500">Záda skříňky</div>
-            <div className="mt-2 flex items-start justify-between gap-2.5">
-              <div>
+            <div className="mt-1.5 flex items-start justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
                 <div className="text-sm font-semibold text-slate-900">{backMaterial.name}</div>
                 <div className="mt-0.5 text-slate-600">
                   {backMaterial.category} · tl. {backMaterial.thicknessMm} mm ·{' '}
@@ -589,7 +785,9 @@ export function CarcassConfigForm({
                   )}
                 </div>
               </div>
-              <MaterialSampleSwatches material={backMaterial} size="sm" />
+              <div className="shrink-0">
+                <MaterialSampleSwatches material={backMaterial} size="sm" />
+              </div>
             </div>
             <button
               type="button"
@@ -606,7 +804,7 @@ export function CarcassConfigForm({
       <section className="rounded-lg border border-slate-200 bg-white p-3">
         <h3 className="text-sm font-semibold text-slate-900">Konstrukce korpusu, soklu a zad</h3>
 
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div>
             <label className="block font-medium text-slate-600" htmlFor="cab-base-mode">
               Základna
@@ -619,6 +817,7 @@ export function CarcassConfigForm({
                 onChange({
                   ...cabinet,
                   baseMode: mode,
+                  bottomMode: mode === 'boky-na-zem' ? 'vložené' : cabinet.bottomMode,
                   plinth:
                     mode === 'nozky' && cabinet.plinth.heightMm === 0
                       ? {
@@ -641,18 +840,30 @@ export function CarcassConfigForm({
             </label>
             <select
               id="cab-bottom-mode"
-              value={cabinet.bottomMode ?? 'vložené'}
-              onChange={(e) =>
-                onChange({ ...cabinet, bottomMode: e.target.value as BottomMode })
+              value={
+                cabinet.baseMode === 'boky-na-zem'
+                  ? 'vložené'
+                  : (cabinet.bottomMode ?? 'vložené')
               }
+              onChange={(e) => {
+                if (cabinet.baseMode === 'boky-na-zem') return;
+                onChange({ ...cabinet, bottomMode: e.target.value as BottomMode });
+              }}
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
             >
               <option value="vložené">Dno vložené (mezi boky)</option>
-              <option value="naložené">Dno naložené (pod boky)</option>
+              <option value="naložené" disabled={cabinet.baseMode === 'boky-na-zem'}>
+                Dno naložené (pod boky)
+              </option>
             </select>
+            {cabinet.baseMode === 'boky-na-zem' && (
+              <p className="mt-1 text-[10px] text-slate-500">
+                Při „Boky na zem“ lze použít jen vložené dno.
+              </p>
+            )}
           </div>
 
-          <div>
+          <div className={cabinet.topMode === 'trnože' ? undefined : 'sm:col-span-2'}>
             <label className="block font-medium text-slate-600" htmlFor="cab-top-mode">
               Horní zakončení
             </label>
@@ -667,33 +878,33 @@ export function CarcassConfigForm({
               <option value="trnože">Horní trnože (přední + zadní)</option>
             </select>
           </div>
-        </div>
 
-        {cabinet.topMode === 'trnože' && (
-          <div className="mt-3 max-w-xs">
-            <label className="block font-medium text-slate-600" htmlFor="cab-trnoz-width">
-              Šířka trnože (mm)
-            </label>
-            <input
-              id="cab-trnoz-width"
-              type="number"
-              min={50}
-              step={1}
-              value={cabinet.trnozWidthMm}
-              onChange={(e) => updateNumberField('trnozWidthMm', e.target.value, 50)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums"
-            />
-          </div>
-        )}
+          {cabinet.topMode === 'trnože' && (
+            <div>
+              <label className="block font-medium text-slate-600" htmlFor="cab-trnoz-width">
+                Šířka trnože (mm)
+              </label>
+              <input
+                id="cab-trnoz-width"
+                type="number"
+                min={50}
+                step={1}
+                value={cabinet.trnozWidthMm}
+                onChange={(e) => updateNumberField('trnozWidthMm', e.target.value, 50)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums"
+              />
+            </div>
+          )}
+        </div>
 
         {/* Plinth details */}
         <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="font-semibold text-slate-800">
             {cabinet.baseMode === 'nozky' ? 'Soklové nožky a sokl' : 'Sokl při bocích na zem'}
           </div>
-          <div className="mt-2 grid gap-3 sm:grid-cols-4">
+          <div className="mt-2 grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-slate-600" htmlFor="plinth-height">
+              <label className="block whitespace-nowrap text-slate-600" htmlFor="plinth-height">
                 Výška soklu (mm)
               </label>
               <input
@@ -708,7 +919,7 @@ export function CarcassConfigForm({
             </div>
 
             <div>
-              <label className="block text-slate-600" htmlFor="plinth-recess">
+              <label className="block whitespace-nowrap text-slate-600" htmlFor="plinth-recess">
                 Odsazení zepředu (mm)
               </label>
               <input
@@ -727,7 +938,7 @@ export function CarcassConfigForm({
             {cabinet.baseMode === 'nozky' && (
               <>
                 <div>
-                  <label className="block text-slate-600" htmlFor="plinth-leg">
+                  <label className="block whitespace-nowrap text-slate-600" htmlFor="plinth-leg">
                     Soklová noha
                   </label>
                   <select
@@ -749,7 +960,7 @@ export function CarcassConfigForm({
                 </div>
 
                 <div>
-                  <label className="block text-slate-600" htmlFor="plinth-clip">
+                  <label className="block whitespace-nowrap text-slate-600" htmlFor="plinth-clip">
                     Příchytka soklu
                   </label>
                   <select
@@ -773,7 +984,7 @@ export function CarcassConfigForm({
             )}
           </div>
 
-          <div className="mt-2.5 flex flex-wrap gap-4">
+          <div className="mt-2.5 flex flex-wrap gap-4 border-t border-slate-200/80 pt-2">
             <label className="flex items-center gap-1.5 text-slate-700">
               <input
                 type="checkbox"
@@ -801,8 +1012,8 @@ export function CarcassConfigForm({
         {/* Back panel params */}
         <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="font-semibold text-slate-800">Uložení zad</div>
-          <div className="mt-2 grid gap-3 sm:grid-cols-4">
-            <div>
+          <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className={cabinet.back.mode === 'naložená' ? 'sm:col-span-2' : undefined}>
               <label className="block text-slate-600" htmlFor="back-mode">
                 Způsob uložení zad
               </label>
@@ -812,12 +1023,18 @@ export function CarcassConfigForm({
                 onChange={(e) => {
                   const mode = e.target.value as BackMode;
                   const nextUseRabbet = mode === 'naložená' ? false : cabinet.back.useEdgeRabbet;
+                  const { rabbetWidthMm, rabbetDepthMm } = computeAutoRabbetDimensions(
+                    carcassMaterial.thicknessMm,
+                    backMaterial.thicknessMm,
+                  );
                   updateBack({
                     mode,
                     useEdgeRabbet: nextUseRabbet,
-                    ...(mode === 'v-drazce' && !nextUseRabbet
-                      ? { grooveWidthMm: backMaterial.thicknessMm, grooveDepthMm: 12 }
-                      : {}),
+                    ...(nextUseRabbet
+                      ? { rabbetWidthMm, rabbetDepthMm }
+                      : mode === 'v-drazce'
+                        ? { grooveWidthMm: backMaterial.thicknessMm, grooveDepthMm: 12 }
+                        : {}),
                   });
                 }}
                 className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1"
@@ -836,11 +1053,17 @@ export function CarcassConfigForm({
                     checked={cabinet.back.useEdgeRabbet}
                     onChange={(e) => {
                       const checked = e.target.checked;
+                      const { rabbetWidthMm, rabbetDepthMm } = computeAutoRabbetDimensions(
+                        carcassMaterial.thicknessMm,
+                        backMaterial.thicknessMm,
+                      );
                       updateBack({
                         useEdgeRabbet: checked,
-                        ...(!checked && cabinet.back.mode === 'v-drazce'
-                          ? { grooveWidthMm: backMaterial.thicknessMm, grooveDepthMm: 12 }
-                          : {}),
+                        ...(checked
+                          ? { rabbetWidthMm, rabbetDepthMm }
+                          : cabinet.back.mode === 'v-drazce'
+                            ? { grooveWidthMm: backMaterial.thicknessMm, grooveDepthMm: 12 }
+                            : {}),
                       });
                     }}
                     className="h-4 w-4 rounded border-slate-300 text-emerald-700"
@@ -870,7 +1093,7 @@ export function CarcassConfigForm({
                     {cabinet.back.grooveDepthMm} mm
                   </div>
                 </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-slate-600" htmlFor="back-inset">
                     Odsazení zezadu (mm)
                   </label>
@@ -892,36 +1115,22 @@ export function CarcassConfigForm({
             {cabinet.back.mode !== 'naložená' && cabinet.back.useEdgeRabbet && (
               <>
                 <div>
-                  <label className="block text-slate-600" htmlFor="back-rabbet-width">
-                    Šířka polodrážky (mm)
-                  </label>
-                  <input
-                    id="back-rabbet-width"
-                    type="number"
-                    min={2}
-                    step={0.5}
-                    value={cabinet.back.rabbetWidthMm}
-                    onChange={(e) =>
-                      updateBack({ rabbetWidthMm: Math.max(1, Number(e.target.value) || 10) })
-                    }
-                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
-                  />
+                  <span className="block text-slate-600">Šířka polodrážky (automaticky)</span>
+                  <div
+                    className="mt-1 rounded border border-slate-200 bg-slate-100 px-2 py-1 font-semibold tabular-nums text-slate-700"
+                    data-testid="back-rabbet-width-auto"
+                  >
+                    {cabinet.back.rabbetWidthMm} mm (dle tl. zad)
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-slate-600" htmlFor="back-rabbet-depth">
-                    Hloubka polodrážky (mm)
-                  </label>
-                  <input
-                    id="back-rabbet-depth"
-                    type="number"
-                    min={1}
-                    step={0.5}
-                    value={cabinet.back.rabbetDepthMm}
-                    onChange={(e) =>
-                      updateBack({ rabbetDepthMm: Math.max(1, Number(e.target.value) || 4) })
-                    }
-                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
-                  />
+                  <span className="block text-slate-600">Hloubka polodrážky (automaticky)</span>
+                  <div
+                    className="mt-1 rounded border border-slate-200 bg-slate-100 px-2 py-1 font-semibold tabular-nums text-slate-700"
+                    data-testid="back-rabbet-depth-auto"
+                  >
+                    {cabinet.back.rabbetDepthMm} mm (tl. korpusu − 6 mm)
+                  </div>
                 </div>
               </>
             )}
@@ -929,48 +1138,14 @@ export function CarcassConfigForm({
         </div>
       </section>
 
-      {/* 4. Spojování a profil kování */}
+      {/* 4. Spojování dílců (CNC) */}
       <section className="rounded-lg border border-slate-200 bg-white p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-900">Spojování dílců (CNC) a profil kování</h3>
-          <button
-            type="button"
-            onClick={onOpenHardwareModal}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Upravit profil kování
-          </button>
-        </div>
+        <h3 className="text-sm font-semibold text-slate-900">Spojování dílců (CNC)</h3>
 
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <label className="block font-medium text-slate-600" htmlFor="cab-hw-profile">
-              Profil kování
-            </label>
-            <select
-              id="cab-hw-profile"
-              value={cabinet.joinery.hardwareProfileId ?? cabinet.hardwareProfileId}
-              onChange={(e) => {
-                const profileId = e.target.value;
-                onChange({
-                  ...cabinet,
-                  hardwareProfileId: profileId,
-                  joinery: { ...cabinet.joinery, hardwareProfileId: profileId },
-                });
-              }}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-            >
-              {hardwareProfiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
+        <div className="mt-2.5 grid grid-cols-1 gap-2.5">
           <div>
             <label className="block font-medium text-slate-600" htmlFor="joinery-method">
-              Způsob spojení
+              Výchozí způsob spojení skříňky
             </label>
             <select
               id="joinery-method"
@@ -989,91 +1164,23 @@ export function CarcassConfigForm({
               }}
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
             >
-              <option value="excentr-kolik">Excentr + kolík</option>
-              <option value="konfirmat">Konfirmát + kolík</option>
+              <option value="excentr-kolik">Excentr + kolík (vnitřní excentry)</option>
+              <option value="konfirmat">Konfirmát + kolík (průchozí vrut)</option>
               <option value="kolik">Pouze kolíky 8×35</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block font-medium text-slate-600" htmlFor="joinery-visibility">
-              Viditelnost spojů
-            </label>
-            <select
-              id="joinery-visibility"
-              disabled={cabinet.joinery.method === 'kolik'}
-              value={
-                cabinet.joinery.visibility ??
-                (cabinet.joinery.method === 'konfirmat' ? 'Skrytá' : 'Viditelná')
-              }
-              onChange={(e) => updateJoinery({ visibility: e.target.value as JointVisibility })}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm disabled:opacity-50"
-            >
-              <option value="Viditelná">Viditelná (Excentr + kolík)</option>
-              <option value="Skrytá">Skrytá (Konfirmát + kolík)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block font-medium text-slate-600" htmlFor="joinery-dowel-mode">
-              Režim kolíků
-            </label>
-            <select
-              id="joinery-dowel-mode"
-              value={cabinet.joinery.dowelMode}
-              onChange={(e) => updateJoinery({ dowelMode: e.target.value as DowelMode })}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-            >
-              <option value="kolik-separate">Kolíky zvlášť (kapsa „Jen vrtání“)</option>
-              <option value="kolik-installed">Kolíky nalisované („Kolík 8x35“)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block font-medium text-slate-600" htmlFor="joinery-dowel-depth">
-              Hloubka kapsy kolíku (mm)
-            </label>
-            <input
-              id="joinery-dowel-depth"
-              type="number"
-              min={15}
-              max={60}
-              step={1}
-              disabled={cabinet.joinery.dowelMode === 'kolik-installed'}
-              value={cabinet.joinery.dowelEdgeDepthMm}
-              onChange={(e) =>
-                updateJoinery({ dowelEdgeDepthMm: Math.max(10, Number(e.target.value) || 29) })
-              }
-              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm tabular-nums disabled:opacity-50"
-            />
-          </div>
-
-          <div>
-            <label className="block font-medium text-slate-600" htmlFor="joinery-cam-face">
-              Plocha pro matici excentru
-            </label>
-            <select
-              id="joinery-cam-face"
-              value={cabinet.joinery.camHousingFaceMode ?? 'auto'}
-              onChange={(e) =>
-                updateJoinery({
-                  camHousingFaceMode: e.target.value as 'auto' | 'horni' | 'spodni',
-                })
-              }
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-            >
-              <option value="auto">Automaticky (Dno Spodní, jinak Horní)</option>
-              <option value="horni">Vždy Horní</option>
-              <option value="spodni">Vždy Spodní</option>
             </select>
           </div>
         </div>
 
+        <p className="mt-2 text-[11px] text-slate-500">
+          Typ spojení konkrétního dílce, režim kolíků a plochu pro matici excentru upravíte po
+          kliknutí na vybraný dílec v náhledu.
+        </p>
+
         <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <summary className="cursor-pointer font-semibold text-slate-800">
-            Pokročilé parametry spojů a individuální viditelnost rohů
+            Pokročilé parametry roztečí a spojů rohů
           </summary>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <div>
               <label className="block text-slate-600">Odsazení od hrany (mm)</label>
               <input
@@ -1100,7 +1207,7 @@ export function CarcassConfigForm({
                 className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
               />
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-slate-600">Rozteč prvek ↔ kolík (mm)</label>
               <input
                 type="number"
@@ -1116,7 +1223,7 @@ export function CarcassConfigForm({
             </div>
           </div>
 
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {visibleJoints.map((joint) => {
               const current = cabinet.joinery.jointVisibilityOverrides?.[joint.id] ?? 'DEFAULT';
               return (
@@ -1136,8 +1243,8 @@ export function CarcassConfigForm({
                     className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
                   >
                     <option value="DEFAULT">Výchozí</option>
-                    <option value="Viditelná">Viditelná (Excentr)</option>
-                    <option value="Skrytá">Skrytá (Konfirmát)</option>
+                    <option value="Viditelná">Excentr + kolík</option>
+                    <option value="Skrytá">Konfirmát + kolík</option>
                   </select>
                 </div>
               );
@@ -1203,7 +1310,7 @@ export function CarcassConfigForm({
             změnu jednotlivých hran vyberte možnost <em>Vlastní nastavení ABS hran</em>.
           </div>
         ) : (
-          <div className="mt-3 grid gap-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 sm:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3">
             <div>
               <label className="block font-medium text-slate-600" htmlFor="abs-front-mm">
                 Přední hrana (mm)
@@ -1320,7 +1427,7 @@ export function CarcassConfigForm({
 
           <div className="mt-3">
             <div className="font-medium text-slate-700">Orientace vláken podle dílce</div>
-            <div className="mt-1.5 grid gap-2 sm:grid-cols-4">
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
               {GRAIN_ROLES.map(({ role, label }) => {
                 const value = cabinet.panelGrainOverrides[role] ?? 'DEFAULT';
                 return (
@@ -1382,7 +1489,7 @@ export function CarcassConfigForm({
                 </button>
               </div>
 
-              <div className="mt-2.5 grid gap-2 sm:grid-cols-4">
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
                 {(
                   [
                     { field: 'hrana1Mm', label: 'Hrana 1 (spodní Y=0)' },
@@ -1421,6 +1528,8 @@ export function CarcassConfigForm({
           )}
         </details>
       </section>
+      </>
+      )}
     </div>
   );
 }

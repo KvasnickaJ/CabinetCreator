@@ -22,7 +22,6 @@ export function HardwareSettingsModal({
   onSaveProfile,
   onClose,
 }: HardwareSettingsModalProps) {
-  const [editingId, setEditingId] = useState(activeProfileId);
   const [draft, setDraft] = useState<HardwareProfile>(
     () => profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? DEFAULT_HARDWARE_PROFILES[0],
   );
@@ -31,7 +30,6 @@ export function HardwareSettingsModal({
     if (!isOpen) return;
     const found = profiles.find((p) => p.id === activeProfileId) ?? profiles[0];
     if (found) {
-      setEditingId(found.id);
       setDraft({ ...found });
     }
   }, [isOpen, activeProfileId, profiles]);
@@ -42,15 +40,6 @@ export function HardwareSettingsModal({
   const joiningHardware = hardwareCatalog.filter(
     (h) => h.category === 'Spojovací kování a materiál',
   );
-  const legHardware = hardwareCatalog.filter((h) => h.category === 'Nožky a kluzáky');
-
-  const handleSelectProfile = (profileId: string) => {
-    const found = profiles.find((p) => p.id === profileId);
-    if (found) {
-      setEditingId(found.id);
-      setDraft({ ...found });
-    }
-  };
 
   const handleResetPreset = () => {
     const preset = DEFAULT_HARDWARE_PROFILES.find((p) => p.id === draft.id);
@@ -72,16 +61,17 @@ export function HardwareSettingsModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Nastavení profilu kování"
+      aria-label="Nastavení kování projektu"
     >
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              Nastavení profilu kování a CNC vrtání
+              Nastavení kování projektu a CNC vrtání
             </h2>
             <p className="text-xs text-slate-500">
-              Úprava katalogových kódů (táhlo, matice, kolík, konfirmát, nožky) a vrtacích parametrů
+              Výchozí kódy spojovacího kování a rozměry CNC vrtání pro celý projekt (délka nožek se
+              nastavuje zvlášť u každé skříňky)
             </p>
           </div>
           <button
@@ -94,37 +84,17 @@ export function HardwareSettingsModal({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="block font-medium text-slate-600" htmlFor="hw-profile-select">
-                Vybraný profil
-              </label>
-              <select
-                id="hw-profile-select"
-                value={editingId}
-                onChange={(e) => handleSelectProfile(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900"
-              >
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block font-medium text-slate-600" htmlFor="hw-profile-name">
-                Název profilu
-              </label>
-              <input
-                id="hw-profile-name"
-                type="text"
-                value={draft.name}
-                onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
-              />
-            </div>
+          <div>
+            <label className="block font-medium text-slate-600" htmlFor="hw-profile-name">
+              Název sady kování projektu
+            </label>
+            <input
+              id="hw-profile-name"
+              type="text"
+              value={draft.name}
+              onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
+            />
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -195,52 +165,6 @@ export function HardwareSettingsModal({
                       {h.code} — {h.name}
                     </option>
                   ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-slate-600">Výchozí soklová noha</label>
-                <select
-                  value={draft.defaultLegCode}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      defaultLegCode: e.target.value as HardwareProfile['defaultLegCode'],
-                    }))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                >
-                  {(['M0901147', 'M0901757', 'M0901148'] as const).map((code) => {
-                    const item = legHardware.find((h) => h.code === code);
-                    return (
-                      <option key={code} value={code}>
-                        {code} — {item?.name ?? code}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-slate-600">Výchozí příchytka soklu</label>
-                <select
-                  value={draft.defaultClipCode}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      defaultClipCode: e.target.value as HardwareProfile['defaultClipCode'],
-                    }))
-                  }
-                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
-                >
-                  {(['M0901149', 'M0901150'] as const).map((code) => {
-                    const item = legHardware.find((h) => h.code === code);
-                    return (
-                      <option key={code} value={code}>
-                        {code} — {item?.name ?? code}
-                      </option>
-                    );
-                  })}
                 </select>
               </div>
             </div>
@@ -361,7 +285,7 @@ export function HardwareSettingsModal({
               }}
               className="rounded-lg bg-emerald-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
             >
-              Uložit a použít pro skříňku
+              Uložit pro celý projekt
             </button>
           </div>
         </div>

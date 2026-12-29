@@ -1,5 +1,23 @@
 import { useMemo, useRef, useState } from 'react';
-import type { Box3D, CabinetCalculationResult, CalculatedPanel } from '../engine';
+import {
+  type Box3D,
+  type CabinetCalculationResult,
+  type CalculatedPanel,
+  faceCoordsToHorni,
+  localToWorld,
+} from '../engine';
+import {
+  type CabinetPlacement,
+  type CabinetWorldBox,
+  ensureCabinetPlacements,
+  expandCabinetSetInstances,
+  getCabinetWorldBox,
+  getRotatedCabinetSize,
+  normalizeCabinetRotation,
+  resolveFloorWallDragPosition,
+  type SnapGuide,
+  snapCabinetPlacement,
+} from '../utils/storage';
 
 export type PreviewViewMode = '3d' | 'both-2d';
 
@@ -19,6 +37,8 @@ interface Vec3 {
 
 interface RenderBoxItem {
   id: string;
+  cabinetId?: string;
+  instanceId?: string;
   panelId?: string;
   label: string;
   title: string;
@@ -47,6 +67,8 @@ interface BspQuad {
   fill: string;
   stroke: string;
   strokeWidth: number;
+  cabinetId?: string;
+  instanceId?: string;
   panelId?: string;
   title: string;
 }
@@ -154,6 +176,8 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       fill: shadeHexColor(baseColor, 0.87),
       stroke,
       strokeWidth,
+      cabinetId: item.cabinetId,
+      instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
     },
@@ -170,6 +194,8 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       fill: shadeHexColor(baseColor, 0.83),
       stroke,
       strokeWidth,
+      cabinetId: item.cabinetId,
+      instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
     },
@@ -186,6 +212,8 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       fill: shadeHexColor(baseColor, 1.0),
       stroke,
       strokeWidth,
+      cabinetId: item.cabinetId,
+      instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
     },
@@ -202,6 +230,8 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       fill: shadeHexColor(baseColor, 0.72),
       stroke,
       strokeWidth,
+      cabinetId: item.cabinetId,
+      instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
     },
@@ -218,6 +248,8 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       fill: shadeHexColor(baseColor, 0.94),
       stroke,
       strokeWidth,
+      cabinetId: item.cabinetId,
+      instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
     },
@@ -234,6 +266,8 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       fill: shadeHexColor(baseColor, 0.78),
       stroke,
       strokeWidth,
+      cabinetId: item.cabinetId,
+      instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
     },
@@ -421,6 +455,531 @@ function getOrientationLabel(yawDeg: number, pitchDeg: number): string {
   return 'LEVÁ';
 }
 
+interface OrbitCamera {
+  cx: number;
+  cy: number;
+  cz: number;
+  svgW: number;
+  svgH: number;
+  camDist: number;
+  baseScale: number;
+  camPos: Vec3;
+  camDir: Vec3;
+  rightAxis: Vec3;
+  upAxis: Vec3;
+  project: (pt: Vec3) => ProjectedPoint;
+  getRayDir: (sx: number, sy: number) => Vec3;
+}
+
+function buildOrbitCamera(params: {
+  cx: number;
+  cy: number;
+  cz: number;
+  diag: number;
+  maxSpan: number;
+  yawDeg: number;
+  pitchDeg: number;
+  zoom: number;
+  svgW: number;
+  svgH: number;
+}): OrbitCamera {
+  const { cx, cy, cz, diag, maxSpan, yawDeg, pitchDeg, zoom, svgW, svgH } = params;
+  const camDist = Math.max(400, maxSpan * 2.9);
+  const yaw = (yawDeg * Math.PI) / 180;
+  const pitch = (pitchDeg * Math.PI) / 180;
+
+  const camDir: Vec3 = {
+    x: Math.sin(yaw) * Math.cos(pitch),
+    y: Math.sin(pitch),
+    z: Math.cos(yaw) * Math.cos(pitch),
+  };
+  const worldUp: Vec3 = { x: 0, y: 1, z: 0 };
+  const rightAxis = norm3(cross3(worldUp, camDir));
+  const upAxis = cross3(camDir, rightAxis);
+
+  const camPos: Vec3 = {
+    x: cx + camDir.x * camDist,
+    y: cy + camDir.y * camDist,
+    z: cz + camDir.z * camDist,
+  };
+
+  const baseScale =
+    (Math.min(svgW * 0.78, svgH * 0.78) / Math.max(100, diag)) * 1.32 * zoom;
+
+  const project = (pt: Vec3): ProjectedPoint => {
+    const rel = { x: pt.x - cx, y: pt.y - cy, z: pt.z - cz };
+    const vx = dot3(rel, rightAxis);
+    const vy = dot3(rel, upAxis);
+    const vz = dot3(rel, camDir);
+    const persp = camDist / Math.max(camDist * 0.25, camDist - vz);
+    return {
+      sx: svgW / 2 + vx * baseScale * persp,
+      sy: svgH / 2 - vy * baseScale * persp,
+    };
+  };
+
+  const getRayDir = (sx: number, sy: number): Vec3 => {
+    const u = (sx - svgW / 2) / (baseScale * camDist);
+    const v = -(sy - svgH / 2) / (baseScale * camDist);
+    return {
+      x: rightAxis.x * u + upAxis.x * v - camDir.x,
+      y: rightAxis.y * u + upAxis.y * v - camDir.y,
+      z: rightAxis.z * u + upAxis.z * v - camDir.z,
+    };
+  };
+
+  return {
+    cx,
+    cy,
+    cz,
+    svgW,
+    svgH,
+    camDist,
+    baseScale,
+    camPos,
+    camDir,
+    rightAxis,
+    upAxis,
+    project,
+    getRayDir,
+  };
+}
+
+function clientToSvgPoint(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+  svgW: number,
+  svgH: number,
+): { sx: number; sy: number } {
+  const rect = svg.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return { sx: svgW / 2, sy: svgH / 2 };
+  }
+  const scale = Math.min(rect.width / svgW, rect.height / svgH);
+  const renderedW = svgW * scale;
+  const renderedH = svgH * scale;
+  const offsetX = rect.left + (rect.width - renderedW) / 2;
+  const offsetY = rect.top + (rect.height - renderedH) / 2;
+  return {
+    sx: (clientX - offsetX) / scale,
+    sy: (clientY - offsetY) / scale,
+  };
+}
+
+function transformBoxByPlacement(
+  box: Box3D,
+  cabinetW: number,
+  cabinetD: number,
+  placement: CabinetPlacement,
+): Box3D {
+  const rot = normalizeCabinetRotation(placement.rotationDeg);
+  let rMinX = box.minX;
+  let rMaxX = box.maxX;
+  let rMinZ = box.minZ;
+  let rMaxZ = box.maxZ;
+
+  if (rot === 90) {
+    rMinX = box.minZ;
+    rMaxX = box.maxZ;
+    rMinZ = cabinetW - box.maxX;
+    rMaxZ = cabinetW - box.minX;
+  } else if (rot === 180) {
+    rMinX = cabinetW - box.maxX;
+    rMaxX = cabinetW - box.minX;
+    rMinZ = cabinetD - box.maxZ;
+    rMaxZ = cabinetD - box.minZ;
+  } else if (rot === 270) {
+    rMinX = cabinetD - box.maxZ;
+    rMaxX = cabinetD - box.minZ;
+    rMinZ = box.minX;
+    rMaxZ = box.maxX;
+  }
+
+  return {
+    minX: rMinX + placement.xMm,
+    maxX: rMaxX + placement.xMm,
+    minY: box.minY + placement.yMm,
+    maxY: box.maxY + placement.yMm,
+    minZ: rMinZ + placement.zMm,
+    maxZ: rMaxZ + placement.zMm,
+  };
+}
+
+function buildCabinetRenderBoxes(
+  calculation: CabinetCalculationResult,
+  options: {
+    selectedPanelId?: string;
+    isCabinetHighlighted?: boolean;
+    placement?: CabinetPlacement;
+    instanceId?: string;
+    instanceLabel?: string;
+  } = {},
+): RenderBoxItem[] {
+  const { cabinet, geometry, panels } = calculation;
+  const W = Math.max(100, geometry.outerWidthMm);
+  const D = Math.max(100, geometry.outerDepthMm);
+  const hPlinth = geometry.plinthHeightMm;
+  const placement = options.placement ?? { xMm: 0, yMm: 0, zMm: 0, rotationDeg: 0 };
+  const resolvedInstanceId = options.instanceId ?? cabinet.id;
+  const resolvedLabel = options.instanceLabel ?? cabinet.name;
+
+  const rawBoxes: RenderBoxItem[] = panels.map((panel) => ({
+    id: `${resolvedInstanceId}:${panel.id}`,
+    cabinetId: cabinet.id,
+    instanceId: resolvedInstanceId,
+    panelId: panel.id,
+    label: panel.name,
+    title: `${resolvedLabel} · ${panel.name}: ${panel.lengthMm} × ${panel.widthMm} × ${panel.thicknessMm} mm`,
+    box: transformBoxByPlacement(buildVisualBoxForPanel(panel, calculation), W, D, placement),
+    kind: panel.role === 'zada' ? 'back' : panel.role === 'sokl' ? 'plinth' : 'carcass',
+    isSelected:
+      options.isCabinetHighlighted !== undefined
+        ? options.isCabinetHighlighted && panel.role !== 'zada'
+        : panel.id === options.selectedPanelId,
+  }));
+
+  if (cabinet.baseMode === 'nozky' && hPlinth > 0) {
+    const legHalf = 14;
+    const tC = calculation.carcassMaterial.thicknessMm;
+    const xLeft = Math.min(70, W * 0.16);
+    const xRight = Math.max(W - 70, W * 0.84);
+    const zBack = Math.max(45, D * 0.12);
+    const maxZBehindSokl = cabinet.plinth.includeFrontPlinthBoard
+      ? D - cabinet.plinth.frontRecessMm - tC - legHalf - 4
+      : D - 30;
+    const zFront = Math.max(
+      zBack + 30,
+      Math.min(D - cabinet.plinth.frontRecessMm - 50, maxZBehindSokl),
+    );
+
+    for (const leg of [
+      { id: 'leg-bl', x: xLeft, z: zBack },
+      { id: 'leg-br', x: xRight, z: zBack },
+      { id: 'leg-fl', x: xLeft, z: zFront },
+      { id: 'leg-fr', x: xRight, z: zFront },
+    ]) {
+      rawBoxes.push({
+        id: `${resolvedInstanceId}:${leg.id}`,
+        cabinetId: cabinet.id,
+        instanceId: resolvedInstanceId,
+        label: 'Soklová noha',
+        title: `${resolvedLabel} · Soklová noha (${cabinet.plinth.legHardwareCode}, ${hPlinth} mm)`,
+        box: transformBoxByPlacement(
+          {
+            minX: leg.x - legHalf,
+            maxX: leg.x + legHalf,
+            minY: 0,
+            maxY: hPlinth,
+            minZ: leg.z - legHalf,
+            maxZ: leg.z + legHalf,
+          },
+          W,
+          D,
+          placement,
+        ),
+        kind: 'leg',
+        isSelected: false,
+      });
+    }
+  }
+
+  return rawBoxes;
+}
+
+interface VisibleConnectionMarker3D {
+  id: string;
+  instanceId: string;
+  panelId: string;
+  kind: 'excentr' | 'konfirmat';
+  center: Vec3;
+  axis: AxisName;
+  c: number;
+  normalSign: 1 | -1;
+  u: number;
+  v: number;
+  t1: Vec3;
+  t2: Vec3;
+  radiusMm: number;
+  title: string;
+}
+
+function transformPointByPlacement(
+  pt: Vec3,
+  cabinetW: number,
+  cabinetD: number,
+  placement: CabinetPlacement,
+): Vec3 {
+  const rot = normalizeCabinetRotation(placement.rotationDeg);
+  let rx = pt.x;
+  let rz = pt.z;
+  if (rot === 90) {
+    rx = pt.z;
+    rz = cabinetW - pt.x;
+  } else if (rot === 180) {
+    rx = cabinetW - pt.x;
+    rz = cabinetD - pt.z;
+  } else if (rot === 270) {
+    rx = cabinetD - pt.z;
+    rz = pt.x;
+  }
+  return {
+    x: rx + placement.xMm,
+    y: pt.y + placement.yMm,
+    z: rz + placement.zMm,
+  };
+}
+
+function transformDirByPlacement(v: Vec3, placement: CabinetPlacement): Vec3 {
+  const rot = normalizeCabinetRotation(placement.rotationDeg);
+  if (rot === 90) return { x: v.z, y: v.y, z: -v.x };
+  if (rot === 180) return { x: -v.x, y: v.y, z: -v.z };
+  if (rot === 270) return { x: -v.z, y: v.y, z: v.x };
+  return v;
+}
+
+function buildCabinetConnectionMarkers(
+  calculation: CabinetCalculationResult,
+  options: {
+    instanceId?: string;
+    placement?: CabinetPlacement;
+  } = {},
+): VisibleConnectionMarker3D[] {
+  const { cabinet, geometry, panels } = calculation;
+  const W = Math.max(100, geometry.outerWidthMm);
+  const D = Math.max(100, geometry.outerDepthMm);
+  const placement = options.placement ?? { xMm: 0, yMm: 0, zMm: 0, rotationDeg: 0 };
+  const resolvedInstanceId = options.instanceId ?? cabinet.id;
+
+  const isCoveredByOtherPanel = (pt: Vec3, selfPanelId: string): boolean => {
+    for (const other of panels) {
+      if (other.id === selfPanelId || other.role === 'zada') continue;
+      const b = other.bounds3D;
+      if (
+        pt.x >= b.minX - 0.5 &&
+        pt.x <= b.maxX + 0.5 &&
+        pt.y >= b.minY - 0.5 &&
+        pt.y <= b.maxY + 0.5 &&
+        pt.z >= b.minZ - 0.5 &&
+        pt.z <= b.maxZ + 0.5
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const markers: VisibleConnectionMarker3D[] = [];
+
+  for (const panel of panels) {
+    if (panel.role === 'zada' || panel.role === 'sokl') continue;
+    const az = panel.frame3D.axisZ;
+
+    for (const op of panel.cncOperations) {
+      if (op.Typ !== 'Průchozí' && !(op.Typ === 'Neprůchozí' && (op.Ø ?? 0) >= 12)) {
+        continue;
+      }
+
+      const horni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.widthMm);
+      const surfaces: Array<{
+        faceName: 'Horní' | 'Spodní';
+        zLocal: number;
+        normalLocal: Vec3;
+      }> =
+        op.Typ === 'Průchozí'
+          ? [
+              { faceName: 'Horní', zLocal: panel.thicknessMm, normalLocal: az },
+              {
+                faceName: 'Spodní',
+                zLocal: 0,
+                normalLocal: { x: -az.x, y: -az.y, z: -az.z },
+              },
+            ]
+          : [
+              {
+                faceName: op.Plocha,
+                zLocal: op.Plocha === 'Horní' ? panel.thicknessMm : 0,
+                normalLocal:
+                  op.Plocha === 'Horní'
+                    ? az
+                    : { x: -az.x, y: -az.y, z: -az.z },
+              },
+            ];
+
+      for (const surf of surfaces) {
+        const localCenter = localToWorld(panel.frame3D, horni.xHorni, horni.yHorni, surf.zLocal);
+        if (isCoveredByOtherPanel(localCenter, panel.id)) continue;
+
+        const worldCenter = transformPointByPlacement(localCenter, W, D, placement);
+        const worldNormal = transformDirByPlacement(surf.normalLocal, placement);
+
+        let axis: AxisName = 'z';
+        if (Math.abs(worldNormal.x) > 0.9) axis = 'x';
+        else if (Math.abs(worldNormal.y) > 0.9) axis = 'y';
+
+        const normalSign: 1 | -1 = worldNormal[axis] >= 0 ? 1 : -1;
+        const c = worldCenter[axis];
+        const u = axis === 'x' ? worldCenter.y : worldCenter.x;
+        const v = axis === 'z' ? worldCenter.y : worldCenter.z;
+        const t1: Vec3 =
+          axis === 'x' ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+        const t2: Vec3 =
+          axis === 'z' ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 };
+
+        const kind: 'excentr' | 'konfirmat' =
+          op.Typ === 'Průchozí' ? 'konfirmat' : 'excentr';
+        const dia = op.Ø ?? (kind === 'excentr' ? 15 : 7);
+        const radiusMm = kind === 'konfirmat' ? Math.max(4.5, dia / 2) : dia / 2;
+
+        markers.push({
+          id: `${resolvedInstanceId}:${op.id}:${surf.faceName}`,
+          instanceId: resolvedInstanceId,
+          panelId: panel.id,
+          kind,
+          center: worldCenter,
+          axis,
+          c,
+          normalSign,
+          u,
+          v,
+          t1,
+          t2,
+          radiusMm,
+          title:
+            kind === 'excentr'
+              ? `Matice excentru Ø ${dia} mm (${panel.name} · ${surf.faceName})`
+              : `Konfirmát Ø ${dia} mm (${panel.name} · průchozí vrut)`,
+        });
+      }
+    }
+  }
+
+  return markers;
+}
+
+function renderVisibleConnectionsForQuad(
+  q: BspQuad,
+  markers: ReadonlyArray<VisibleConnectionMarker3D>,
+  project: (pt: Vec3) => ProjectedPoint,
+  drawnIds: Set<string>,
+) {
+  if (!q.panelId) return null;
+  const matched = markers.filter(
+    (m) =>
+      !drawnIds.has(m.id) &&
+      m.panelId === q.panelId &&
+      (q.instanceId === undefined || m.instanceId === q.instanceId) &&
+      m.axis === q.axis &&
+      m.normalSign === q.normalSign &&
+      Math.abs(m.c - q.c) < 0.6 &&
+      m.u >= q.u0 - 0.6 &&
+      m.u <= q.u1 + 0.6 &&
+      m.v >= q.v0 - 0.6 &&
+      m.v <= q.v1 + 0.6,
+  );
+  if (matched.length === 0) return null;
+
+  const steps = 10;
+  return matched.map((m) => {
+    drawnIds.add(m.id);
+    const circlePts: ProjectedPoint[] = [];
+    for (let i = 0; i < steps; i += 1) {
+      const ang = (i / steps) * Math.PI * 2;
+      const ca = Math.cos(ang) * m.radiusMm;
+      const sa = Math.sin(ang) * m.radiusMm;
+      circlePts.push(
+        project({
+          x: m.center.x + m.t1.x * ca + m.t2.x * sa,
+          y: m.center.y + m.t1.y * ca + m.t2.y * sa,
+          z: m.center.z + m.t1.z * ca + m.t2.z * sa,
+        }),
+      );
+    }
+    const ptsStr = circlePts.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' ');
+
+    if (m.kind === 'excentr') {
+      const slotR = m.radiusMm * 0.58;
+      const x1 = project({
+        x: m.center.x - m.t1.x * slotR,
+        y: m.center.y - m.t1.y * slotR,
+        z: m.center.z - m.t1.z * slotR,
+      });
+      const x2 = project({
+        x: m.center.x + m.t1.x * slotR,
+        y: m.center.y + m.t1.y * slotR,
+        z: m.center.z + m.t1.z * slotR,
+      });
+      const y1 = project({
+        x: m.center.x - m.t2.x * slotR,
+        y: m.center.y - m.t2.y * slotR,
+        z: m.center.z - m.t2.z * slotR,
+      });
+      const y2 = project({
+        x: m.center.x + m.t2.x * slotR,
+        y: m.center.y + m.t2.y * slotR,
+        z: m.center.z + m.t2.z * slotR,
+      });
+      return (
+        <g key={m.id} data-connection-kind="excentr">
+          <title>{m.title}</title>
+          <polygon
+            points={ptsStr}
+            fill="#fef3c7"
+            fillOpacity={0.92}
+            stroke="#b45309"
+            strokeWidth="1.1"
+          />
+          <line
+            x1={x1.sx}
+            y1={x1.sy}
+            x2={x2.sx}
+            y2={x2.sy}
+            stroke="#92400e"
+            strokeWidth="0.9"
+          />
+          <line
+            x1={y1.sx}
+            y1={y1.sy}
+            x2={y2.sx}
+            y2={y2.sy}
+            stroke="#92400e"
+            strokeWidth="0.9"
+          />
+        </g>
+      );
+    }
+
+    const innerPts: ProjectedPoint[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (i / 6) * Math.PI * 2;
+      const ca = Math.cos(ang) * m.radiusMm * 0.45;
+      const sa = Math.sin(ang) * m.radiusMm * 0.45;
+      innerPts.push(
+        project({
+          x: m.center.x + m.t1.x * ca + m.t2.x * sa,
+          y: m.center.y + m.t1.y * ca + m.t2.y * sa,
+          z: m.center.z + m.t1.z * ca + m.t2.z * sa,
+        }),
+      );
+    }
+    const innerStr = innerPts.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' ');
+
+    return (
+      <g key={m.id} data-connection-kind="konfirmat">
+        <title>{m.title}</title>
+        <polygon
+          points={ptsStr}
+          fill="#e2e8f0"
+          fillOpacity={0.95}
+          stroke="#334155"
+          strokeWidth="0.9"
+        />
+        <polygon points={innerStr} fill="#475569" />
+      </g>
+    );
+  });
+}
+
 interface Cabinet3DOrbitViewProps {
   calculation: CabinetCalculationResult;
   selectedPanelId?: string;
@@ -442,100 +1001,36 @@ function Cabinet3DOrbitView({
   const W = Math.max(100, geometry.outerWidthMm);
   const H = Math.max(100, geometry.outerHeightMm);
   const D = Math.max(100, geometry.outerDepthMm);
-  const hPlinth = geometry.plinthHeightMm;
 
   const svgW = 760;
   const svgH = 490;
-  const cx = W / 2;
-  const cy = H / 2;
-  const cz = D / 2;
-  const maxSpan = Math.max(W, H, D);
-  const camDist = maxSpan * 2.9;
-
-  const yaw = (yawDeg * Math.PI) / 180;
-  const pitch = (pitchDeg * Math.PI) / 180;
-
-  const camDir: Vec3 = {
-    x: Math.sin(yaw) * Math.cos(pitch),
-    y: Math.sin(pitch),
-    z: Math.cos(yaw) * Math.cos(pitch),
-  };
-  const worldUp: Vec3 = { x: 0, y: 1, z: 0 };
-  const rightAxis = norm3(cross3(worldUp, camDir));
-  const upAxis = cross3(camDir, rightAxis);
-
-  const camPos: Vec3 = {
-    x: cx + camDir.x * camDist,
-    y: cy + camDir.y * camDist,
-    z: cz + camDir.z * camDist,
-  };
-
-  const baseScale = (Math.min(svgW * 0.68, svgH * 0.68) / Math.hypot(W, H, D)) * 1.2 * zoom;
-
-  const project = (pt: Vec3): ProjectedPoint => {
-    const rel = { x: pt.x - cx, y: pt.y - cy, z: pt.z - cz };
-    const vx = dot3(rel, rightAxis);
-    const vy = dot3(rel, upAxis);
-    const vz = dot3(rel, camDir);
-    const persp = camDist / Math.max(camDist * 0.25, camDist - vz);
-    return {
-      sx: svgW / 2 + vx * baseScale * persp,
-      sy: svgH / 2 - vy * baseScale * persp,
-    };
-  };
+  const camera = buildOrbitCamera({
+    cx: W / 2,
+    cy: H / 2,
+    cz: D / 2,
+    diag: Math.hypot(W, H, D),
+    maxSpan: Math.max(W, H, D),
+    yawDeg,
+    pitchDeg,
+    zoom,
+    svgW,
+    svgH,
+  });
+  const { project, camPos } = camera;
 
   const bspTree = useMemo(() => {
-    const boxes: RenderBoxItem[] = panels.map((panel) => ({
-      id: panel.id,
-      panelId: panel.id,
-      label: panel.name,
-      title: `${panel.name}: ${panel.lengthMm} × ${panel.widthMm} × ${panel.thicknessMm} mm`,
-      box: buildVisualBoxForPanel(panel, calculation),
-      kind: panel.role === 'zada' ? 'back' : panel.role === 'sokl' ? 'plinth' : 'carcass',
-      isSelected: panel.id === selectedPanelId,
-    }));
+    const boxes = buildCabinetRenderBoxes(calculation, { selectedPanelId });
+    return buildBspTree(boxes.flatMap(boxToBspQuads));
+  }, [calculation, selectedPanelId]);
 
-    if (cabinet.baseMode === 'nozky' && hPlinth > 0) {
-      const legHalf = 14;
-      const tC = calculation.carcassMaterial.thicknessMm;
-      const xLeft = Math.min(70, W * 0.16);
-      const xRight = Math.max(W - 70, W * 0.84);
-      const zBack = Math.max(45, D * 0.12);
-      const maxZBehindSokl = cabinet.plinth.includeFrontPlinthBoard
-        ? D - cabinet.plinth.frontRecessMm - tC - legHalf - 4
-        : D - 30;
-      const zFront = Math.max(zBack + 30, Math.min(D - cabinet.plinth.frontRecessMm - 50, maxZBehindSokl));
-
-      for (const leg of [
-        { id: 'leg-bl', x: xLeft, z: zBack },
-        { id: 'leg-br', x: xRight, z: zBack },
-        { id: 'leg-fl', x: xLeft, z: zFront },
-        { id: 'leg-fr', x: xRight, z: zFront },
-      ]) {
-        boxes.push({
-          id: leg.id,
-          label: 'Soklová noha',
-          title: `Soklová noha (${cabinet.plinth.legHardwareCode}, ${hPlinth} mm)`,
-          box: {
-            minX: leg.x - legHalf,
-            maxX: leg.x + legHalf,
-            minY: 0,
-            maxY: hPlinth,
-            minZ: leg.z - legHalf,
-            maxZ: leg.z + legHalf,
-          },
-          kind: 'leg',
-          isSelected: false,
-        });
-      }
-    }
-
-    const quads = boxes.flatMap(boxToBspQuads);
-    return buildBspTree(quads);
-  }, [panels, calculation, selectedPanelId, cabinet.baseMode, cabinet.plinth, hPlinth, W, D]);
+  const connectionMarkers = useMemo(
+    () => buildCabinetConnectionMarkers(calculation),
+    [calculation],
+  );
 
   const orderedQuads: BspQuad[] = [];
   collectBspBackToFront(bspTree, camPos, orderedQuads);
+  const drawnMarkerIds = new Set<string>();
 
   const selectedPanel = panels.find((p) => p.id === selectedPanelId);
 
@@ -588,9 +1083,9 @@ function Cabinet3DOrbitView({
   const dimDLabel = project({ x: W + 48, y: 12, z: D / 2 });
 
   return (
-    <div className="flex flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       {/* Non-overlapping 3D toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-[11px]">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-[11px]">
         <div className="flex items-center gap-1.5">
           {selectedPanel ? (
             <span className="inline-flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-900">
@@ -682,29 +1177,31 @@ function Cabinet3DOrbitView({
         </div>
       </div>
 
-      <svg
-        viewBox={`0 0 ${svgW} ${svgH}`}
-        className={`h-auto max-h-[540px] w-full select-none touch-none bg-gradient-to-b from-slate-50 via-white to-slate-100/90 ${
-          isDragging ? 'cursor-grabbing' : 'cursor-grab'
-        }`}
-        role="img"
-        aria-label={`3D pohled na skříňku ${cabinet.name}`}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerLeave={endDrag}
-        onPointerCancel={endDrag}
-        onClick={() => {
-          if (!isDragging) {
-            onSelectPanel?.('');
-          }
-        }}
-        onWheel={(e) => {
-          e.preventDefault();
-          const delta = e.deltaY < 0 ? 0.1 : -0.1;
-          setZoom((z) => Math.max(0.6, Math.min(2.2, Number((z + delta).toFixed(2)))));
-        }}
-      >
+      <div className="relative min-h-0 w-full flex-1 overflow-hidden">
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          preserveAspectRatio="xMidYMid meet"
+          className={`block h-full w-full select-none touch-none bg-gradient-to-b from-slate-50 via-white to-slate-100/90 ${
+            isDragging ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
+          role="img"
+          aria-label={`3D pohled na skříňku ${cabinet.name}`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={endDrag}
+          onPointerLeave={endDrag}
+          onPointerCancel={endDrag}
+          onClick={() => {
+            if (!isDragging) {
+              onSelectPanel?.('');
+            }
+          }}
+          onWheel={(e) => {
+            e.preventDefault();
+            const delta = e.deltaY < 0 ? 0.1 : -0.1;
+            setZoom((z) => Math.max(0.6, Math.min(2.2, Number((z + delta).toFixed(2)))));
+          }}
+        >
         <polygon
           points={`${f0.sx},${f0.sy} ${f1.sx},${f1.sy} ${f2.sx},${f2.sy} ${f3.sx},${f3.sy}`}
           fill="#e2e8f0"
@@ -757,6 +1254,7 @@ function Cabinet3DOrbitView({
                     />
                   );
                 })}
+              {renderVisibleConnectionsForQuad(q, connectionMarkers, project, drawnMarkerIds)}
             </g>
           );
         })}
@@ -822,9 +1320,10 @@ function Cabinet3DOrbitView({
             H {D} mm
           </text>
         </g>
-      </svg>
+        </svg>
+      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white/90 px-3 py-1.5 text-[11px] text-slate-600">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white/90 px-3 py-1.5 text-[11px] text-slate-600">
         <span>
           Tažením myší otáčejte 3D model · kolečkem přibližujte · kliknutím na dílec zobrazíte jeho parametry
         </span>
@@ -841,9 +1340,898 @@ function Cabinet3DOrbitView({
             <span className="inline-block h-2.5 w-2.5 rounded-xs border border-emerald-700 bg-emerald-200" />
             Vybraný
           </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-amber-700 bg-amber-100" />
+            Excentr
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-slate-700 bg-slate-200" />
+            Konfirmát
+          </span>
         </div>
       </div>
     </div>
+  );
+}
+
+interface SetAssemblyPreviewProps {
+  cabinets: CabinetCalculationResult[];
+  placements: Record<string, CabinetPlacement>;
+  selectedCabinetId: string;
+  onSelectCabinet: (cabinetId: string) => void;
+  onChangePlacement: (cabinetId: string, placement: CabinetPlacement) => void;
+  onArrangeInRow: () => void;
+}
+
+type SetDragMode = 'xz' | 'xy';
+
+interface ActiveCabDragState {
+  instanceId: string;
+  cabinetId: string;
+  axisMode: 'xz' | 'xy' | 'y';
+  startPlacement: CabinetPlacement;
+  startSvg: { sx: number; sy: number };
+  startHitWorld: Vec3;
+  grabOffset: { x: number; y: number; z: number };
+  planeNormal: Vec3;
+  planePoint: Vec3;
+  wallPlaneZ: number;
+  cameraSnapshot: OrbitCamera;
+  others: CabinetWorldBox[];
+  movingSize: { widthMm: number; heightMm: number; depthMm: number };
+}
+
+interface ActiveOrbitDragState {
+  clientX: number;
+  clientY: number;
+  yaw: number;
+  pitch: number;
+}
+
+function intersectRayPlane(
+  camera: OrbitCamera,
+  sx: number,
+  sy: number,
+  planePoint: Vec3,
+  planeNormal: Vec3,
+): Vec3 | null {
+  const rayDir = camera.getRayDir(sx, sy);
+  const denom = dot3(rayDir, planeNormal);
+  if (Math.abs(denom) < 0.08) return null;
+  const diff: Vec3 = {
+    x: planePoint.x - camera.camPos.x,
+    y: planePoint.y - camera.camPos.y,
+    z: planePoint.z - camera.camPos.z,
+  };
+  const d = dot3(diff, planeNormal) / denom;
+  if (d <= 0.15 * camera.camDist) return null;
+  return {
+    x: camera.camPos.x + rayDir.x * d,
+    y: camera.camPos.y + rayDir.y * d,
+    z: camera.camPos.z + rayDir.z * d,
+  };
+}
+
+export function SetAssemblyPreview({
+  cabinets,
+  placements,
+  selectedCabinetId,
+  onSelectCabinet,
+  onChangePlacement,
+  onArrangeInRow,
+}: SetAssemblyPreviewProps) {
+  const [yawDeg, setYawDeg] = useState(32);
+  const [pitchDeg, setPitchDeg] = useState(22);
+  const [zoom, setZoom] = useState(1);
+  const [dragAxisMode, setDragAxisMode] = useState<SetDragMode>('xz');
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [activeGuides, setActiveGuides] = useState<SnapGuide[]>([]);
+  const [dragKind, setDragKind] = useState<'none' | 'orbit' | 'cabinet'>('none');
+  const [frozenCamera, setFrozenCamera] = useState<OrbitCamera | null>(null);
+  const [selectedInstanceIdState, setSelectedInstanceIdState] = useState<string>(selectedCabinetId);
+
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const orbitDragRef = useRef<ActiveOrbitDragState | null>(null);
+  const cabDragRef = useRef<ActiveCabDragState | null>(null);
+
+  const setInstances = useMemo(() => {
+    const byCabId = new Map(cabinets.map((c) => [c.cabinet.id, c]));
+    return expandCabinetSetInstances(cabinets.map((c) => c.cabinet))
+      .map((inst) => {
+        const calc = byCabId.get(inst.cabinet.id);
+        return calc ? { ...inst, calc } : null;
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  }, [cabinets]);
+
+  const effectiveSelectedInstanceId =
+    setInstances.find(
+      (inst) =>
+        inst.instanceId === selectedInstanceIdState && inst.cabinet.id === selectedCabinetId,
+    )?.instanceId ??
+    setInstances.find((inst) => inst.cabinet.id === selectedCabinetId)?.instanceId ??
+    setInstances[0]?.instanceId ??
+    selectedCabinetId;
+
+  const normalizedPlacements = useMemo(
+    () =>
+      ensureCabinetPlacements(
+        cabinets.map((c) => c.cabinet),
+        placements,
+      ),
+    [cabinets, placements],
+  );
+
+  const worldBoxes = useMemo(
+    () =>
+      setInstances.map((inst) =>
+        getCabinetWorldBox(
+          {
+            id: inst.instanceId,
+            name: inst.label,
+            widthMm: inst.cabinet.widthMm,
+            heightMm: inst.cabinet.heightMm,
+            depthMm: inst.cabinet.depthMm,
+          },
+          normalizedPlacements[inst.instanceId],
+        ),
+      ),
+    [setInstances, normalizedPlacements],
+  );
+
+  const bounds = useMemo(() => {
+    if (worldBoxes.length === 0) {
+      return { minX: 0, maxX: 600, minY: 0, maxY: 820, minZ: 0, maxZ: 560 };
+    }
+    return {
+      minX: Math.min(...worldBoxes.map((b) => b.minX)),
+      maxX: Math.max(...worldBoxes.map((b) => b.maxX)),
+      minY: Math.min(0, ...worldBoxes.map((b) => b.minY)),
+      maxY: Math.max(...worldBoxes.map((b) => b.maxY)),
+      minZ: Math.min(...worldBoxes.map((b) => b.minZ)),
+      maxZ: Math.max(...worldBoxes.map((b) => b.maxZ)),
+    };
+  }, [worldBoxes]);
+
+  const spanW = Math.max(400, bounds.maxX - bounds.minX);
+  const spanH = Math.max(400, bounds.maxY - bounds.minY);
+  const spanD = Math.max(400, bounds.maxZ - bounds.minZ);
+  const svgW = 860;
+  const svgH = 520;
+
+  const liveCamera = buildOrbitCamera({
+    cx: (bounds.minX + bounds.maxX) / 2,
+    cy: (bounds.minY + bounds.maxY) / 2,
+    cz: (bounds.minZ + bounds.maxZ) / 2,
+    diag: Math.hypot(spanW, spanH, spanD),
+    maxSpan: Math.max(spanW, spanH, spanD),
+    yawDeg,
+    pitchDeg,
+    zoom,
+    svgW,
+    svgH,
+  });
+
+  const activeCamera = dragKind === 'cabinet' && frozenCamera ? frozenCamera : liveCamera;
+  const { project, camPos } = activeCamera;
+
+  const bspTree = useMemo(() => {
+    const allBoxes = setInstances.flatMap((inst) =>
+      buildCabinetRenderBoxes(inst.calc, {
+        isCabinetHighlighted: inst.instanceId === effectiveSelectedInstanceId,
+        placement: normalizedPlacements[inst.instanceId],
+        instanceId: inst.instanceId,
+        instanceLabel: inst.label,
+      }),
+    );
+    return buildBspTree(allBoxes.flatMap(boxToBspQuads));
+  }, [setInstances, normalizedPlacements, effectiveSelectedInstanceId]);
+
+  const connectionMarkers = useMemo(
+    () =>
+      setInstances.flatMap((inst) =>
+        buildCabinetConnectionMarkers(inst.calc, {
+          instanceId: inst.instanceId,
+          placement: normalizedPlacements[inst.instanceId],
+        }),
+      ),
+    [setInstances, normalizedPlacements],
+  );
+
+  const orderedQuads: BspQuad[] = [];
+  collectBspBackToFront(bspTree, camPos, orderedQuads);
+  const drawnSetMarkerIds = new Set<string>();
+
+  const selectedInstance =
+    setInstances.find((inst) => inst.instanceId === effectiveSelectedInstanceId) ?? setInstances[0];
+  const selectedCabinetInstances = selectedInstance
+    ? setInstances.filter((inst) => inst.cabinet.id === selectedInstance.cabinet.id)
+    : [];
+  const selectedPlacement = selectedInstance
+    ? normalizedPlacements[selectedInstance.instanceId]
+    : { xMm: 0, yMm: 0, zMm: 0, rotationDeg: 0 as const };
+  const selectedBox = worldBoxes.find((b) => b.id === selectedInstance?.instanceId);
+
+  const startCabinetDrag = (
+    e: React.PointerEvent<SVGElement>,
+    instanceId: string,
+    overrideAxis?: 'xz' | 'xy' | 'y',
+  ) => {
+    e.stopPropagation();
+    const svg = svgRef.current;
+    if (!svg) return;
+
+    const inst = setInstances.find((entry) => entry.instanceId === instanceId);
+    if (!inst) return;
+
+    setSelectedInstanceIdState(inst.instanceId);
+    onSelectCabinet(inst.cabinet.id);
+
+    const currentPlacement = normalizedPlacements[inst.instanceId];
+    const movingSize = getRotatedCabinetSize(inst.cabinet, currentPlacement.rotationDeg);
+    const axisMode =
+      overrideAxis ?? (e.shiftKey ? (dragAxisMode === 'xz' ? 'xy' : 'xz') : dragAxisMode);
+
+    const svgPt = clientToSvgPoint(svg, e.clientX, e.clientY, svgW, svgH);
+    const boxCenter: Vec3 = {
+      x: currentPlacement.xMm + movingSize.widthMm / 2,
+      y: currentPlacement.yMm + movingSize.heightMm / 2,
+      z: currentPlacement.zMm + movingSize.depthMm / 2,
+    };
+
+    const horizLen = Math.hypot(liveCamera.camDir.x, liveCamera.camDir.z);
+    const verticalPlaneNormal: Vec3 =
+      horizLen > 0.05
+        ? {
+            x: liveCamera.camDir.x / horizLen,
+            y: 0,
+            z: liveCamera.camDir.z / horizLen,
+          }
+        : { x: 0, y: 0, z: 1 };
+
+    const startsOnWallElevated = currentPlacement.yMm > 0 && currentPlacement.zMm <= 1;
+    const planeNormal: Vec3 =
+      axisMode === 'xz' && !startsOnWallElevated
+        ? { x: 0, y: 1, z: 0 }
+        : axisMode === 'xz' && startsOnWallElevated
+          ? { x: 0, y: 0, z: 1 }
+          : verticalPlaneNormal;
+    const planePoint: Vec3 =
+      axisMode === 'xz' && !startsOnWallElevated
+        ? { x: boxCenter.x, y: currentPlacement.yMm, z: boxCenter.z }
+        : boxCenter;
+
+    const startHit =
+      intersectRayPlane(liveCamera, svgPt.sx, svgPt.sy, planePoint, planeNormal) ?? boxCenter;
+
+    const grabOffset = {
+      x: startHit.x - currentPlacement.xMm,
+      y: axisMode === 'xz' && !startsOnWallElevated ? 0 : startHit.y - currentPlacement.yMm,
+      z: startHit.z - currentPlacement.zMm,
+    };
+
+    cabDragRef.current = {
+      instanceId: inst.instanceId,
+      cabinetId: inst.cabinet.id,
+      axisMode,
+      startPlacement: { ...currentPlacement },
+      startSvg: svgPt,
+      startHitWorld: startHit,
+      grabOffset,
+      planeNormal,
+      planePoint,
+      wallPlaneZ: grabOffset.z,
+      cameraSnapshot: liveCamera,
+      others: worldBoxes.filter((b) => b.id !== inst.instanceId),
+      movingSize,
+    };
+    orbitDragRef.current = null;
+    setFrozenCamera(liveCamera);
+    setActiveGuides([]);
+    setDragKind('cabinet');
+  };
+
+  const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    orbitDragRef.current = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      yaw: yawDeg,
+      pitch: pitchDeg,
+    };
+    cabDragRef.current = null;
+  };
+
+  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const cabDrag = cabDragRef.current;
+    if (cabDrag && svgRef.current) {
+      const svgPt = clientToSvgPoint(svgRef.current, e.clientX, e.clientY, svgW, svgH);
+      const { startPlacement, startHitWorld, grabOffset, cameraSnapshot, axisMode, wallPlaneZ } =
+        cabDrag;
+
+      let rawX = startPlacement.xMm;
+      let rawY = startPlacement.yMm;
+      let rawZ = startPlacement.zMm;
+      let effectiveSnapAxis: 'xz' | 'xy' | 'y' = axisMode;
+
+      if (axisMode === 'xz') {
+        const hitFloor = intersectRayPlane(
+          cameraSnapshot,
+          svgPt.sx,
+          svgPt.sy,
+          { x: startHitWorld.x, y: 0, z: startHitWorld.z },
+          { x: 0, y: 1, z: 0 },
+        );
+        const hitWall = intersectRayPlane(
+          cameraSnapshot,
+          svgPt.sx,
+          svgPt.sy,
+          { x: 0, y: 0, z: wallPlaneZ },
+          { x: 0, y: 0, z: 1 },
+        );
+
+        if (hitFloor || hitWall) {
+          const resolved = resolveFloorWallDragPosition({
+            startPlacement,
+            grabOffset,
+            hitFloor: hitFloor ? { x: hitFloor.x, z: hitFloor.z } : null,
+            hitWall: hitWall ? { x: hitWall.x, y: hitWall.y } : null,
+          });
+          rawX = resolved.rawX;
+          rawY = resolved.rawY;
+          rawZ = resolved.rawZ;
+          effectiveSnapAxis = resolved.effectiveAxis;
+        } else {
+          const dxScreen = (svgPt.sx - cabDrag.startSvg.sx) / cameraSnapshot.baseScale;
+          const dyScreen = (svgPt.sy - cabDrag.startSvg.sy) / cameraSnapshot.baseScale;
+          rawX = startPlacement.xMm + dxScreen * cameraSnapshot.rightAxis.x;
+          const pushedZ = startPlacement.zMm + dxScreen * cameraSnapshot.rightAxis.z - dyScreen;
+          if (pushedZ < -15) {
+            rawZ = 0;
+            rawY = Math.max(0, -pushedZ - 15);
+            effectiveSnapAxis = 'xy';
+          } else {
+            rawZ = Math.max(0, pushedZ);
+          }
+        }
+      } else {
+        const hit = intersectRayPlane(
+          cameraSnapshot,
+          svgPt.sx,
+          svgPt.sy,
+          cabDrag.planePoint,
+          cabDrag.planeNormal,
+        );
+        if (hit) {
+          if (axisMode === 'xy') {
+            rawX = startPlacement.xMm + (hit.x - startHitWorld.x);
+            rawY = Math.max(0, startPlacement.yMm + (hit.y - startHitWorld.y));
+          } else {
+            rawY = Math.max(0, startPlacement.yMm + (hit.y - startHitWorld.y));
+          }
+        } else {
+          const dxScreen = (svgPt.sx - cabDrag.startSvg.sx) / cameraSnapshot.baseScale;
+          const dyScreen = (svgPt.sy - cabDrag.startSvg.sy) / cameraSnapshot.baseScale;
+          rawY = Math.max(0, startPlacement.yMm - dyScreen);
+          if (axisMode === 'xy') {
+            rawX = startPlacement.xMm + dxScreen * cameraSnapshot.rightAxis.x;
+          }
+        }
+      }
+
+      const snapped = snapCabinetPlacement({
+        movingSize: cabDrag.movingSize,
+        raw: {
+          xMm: rawX,
+          yMm: rawY,
+          zMm: rawZ,
+          rotationDeg: startPlacement.rotationDeg,
+        },
+        others: cabDrag.others,
+        axisMode: effectiveSnapAxis,
+        snapEnabled,
+        wallClamp: true,
+      });
+
+      setActiveGuides(snapped.guides);
+      onChangePlacement(cabDrag.instanceId, snapped.placement);
+      return;
+    }
+
+    const orbit = orbitDragRef.current;
+    if (!orbit) return;
+    const dx = e.clientX - orbit.clientX;
+    const dy = e.clientY - orbit.clientY;
+    if (dragKind !== 'orbit' && Math.hypot(dx, dy) > 3) {
+      setDragKind('orbit');
+    }
+    if (Math.hypot(dx, dy) > 3 || dragKind === 'orbit') {
+      setYawDeg(orbit.yaw - dx * 0.45);
+      setPitchDeg(Math.max(-65, Math.min(86, orbit.pitch + dy * 0.35)));
+    }
+  };
+
+  const endAnyDrag = () => {
+    const hadCabDrag = cabDragRef.current !== null;
+    cabDragRef.current = null;
+    orbitDragRef.current = null;
+    setFrozenCamera(null);
+    if (hadCabDrag) {
+      setActiveGuides([]);
+    }
+    if (dragKind !== 'none') {
+      setDragKind('none');
+    }
+  };
+
+  const floorPad = 140;
+  const fMinX = bounds.minX - floorPad;
+  const fMaxX = bounds.maxX + floorPad;
+  const fMinZ = 0;
+  const fMaxZ = Math.max(bounds.maxZ + floorPad, 800);
+  const wallHeightMm = Math.max(2200, bounds.maxY + 400);
+  const f0 = project({ x: fMinX, y: 0, z: fMinZ });
+  const f1 = project({ x: fMaxX, y: 0, z: fMinZ });
+  const f2 = project({ x: fMaxX, y: 0, z: fMaxZ });
+  const f3 = project({ x: fMinX, y: 0, z: fMaxZ });
+
+  const wBL = f0;
+  const wBR = f1;
+  const wTR = project({ x: fMaxX, y: wallHeightMm, z: 0 });
+  const wTL = project({ x: fMinX, y: wallHeightMm, z: 0 });
+  const wallLabelPt = project({ x: fMinX + 80, y: wallHeightMm - 60, z: 0 });
+  const counterGuideA = project({ x: fMinX, y: 820, z: 0 });
+  const counterGuideB = project({ x: fMaxX, y: 820, z: 0 });
+  const upperGuideA = project({ x: fMinX, y: 1450, z: 0 });
+  const upperGuideB = project({ x: fMaxX, y: 1450, z: 0 });
+  const viewingWallFront = camPos.z >= 0;
+
+  const updateSelectedCoord = (field: 'xMm' | 'yMm' | 'zMm', rawVal: string) => {
+    if (!selectedInstance) return;
+    const num = Number(rawVal);
+    if (!Number.isFinite(num)) return;
+    const nextRaw: CabinetPlacement = {
+      ...selectedPlacement,
+      [field]:
+        field === 'yMm' || field === 'zMm'
+          ? Math.max(0, Math.round(num))
+          : Math.round(num),
+    };
+    onChangePlacement(selectedInstance.instanceId, nextRaw);
+  };
+
+  const handleRotateSelected = () => {
+    if (!selectedInstance) return;
+    const nextRot = normalizeCabinetRotation((selectedPlacement.rotationDeg ?? 0) + 90);
+    onChangePlacement(selectedInstance.instanceId, {
+      ...selectedPlacement,
+      rotationDeg: nextRot,
+    });
+  };
+
+  const liftHandleWorld: Vec3 | null = selectedBox
+    ? {
+        x: (selectedBox.minX + selectedBox.maxX) / 2,
+        y: selectedBox.maxY + 26,
+        z: (selectedBox.minZ + selectedBox.maxZ) / 2,
+      }
+    : null;
+  const liftHandlePt = liftHandleWorld ? project(liftHandleWorld) : null;
+
+  return (
+    <section
+      className="flex min-h-0 flex-1 flex-col"
+      aria-label="Přehled sestavy skříněk 3D a přesun s přichytáváním"
+    >
+      {/* Row 1: Active cabinet transform + camera controls */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {selectedInstance && (
+            <>
+              <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-900">
+                {selectedInstance.label}
+              </span>
+              {selectedCabinetInstances.length > 1 && (
+                <div
+                  className="inline-flex items-center gap-0.5 rounded border border-slate-300 bg-white p-0.5"
+                  role="group"
+                  aria-label="Výběr kusu skříňky v sestavě"
+                >
+                  {selectedCabinetInstances.map((inst) => (
+                    <button
+                      key={inst.instanceId}
+                      type="button"
+                      aria-pressed={inst.instanceId === selectedInstance.instanceId}
+                      onClick={() => setSelectedInstanceIdState(inst.instanceId)}
+                      className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
+                        inst.instanceId === selectedInstance.instanceId
+                          ? 'bg-emerald-700 text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      #{inst.instanceIndex + 1}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <label className="inline-flex items-center gap-1 text-slate-600">
+                <span>X</span>
+                <input
+                  type="number"
+                  aria-label="Pozice X v sestavě (mm)"
+                  step={10}
+                  value={selectedPlacement.xMm}
+                  onChange={(e) => updateSelectedCoord('xMm', e.target.value)}
+                  className="w-15 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] tabular-nums text-slate-900"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1 text-slate-600">
+                <span>Y</span>
+                <input
+                  type="number"
+                  aria-label="Výška Y v sestavě (mm)"
+                  min={0}
+                  step={10}
+                  value={selectedPlacement.yMm}
+                  onChange={(e) => updateSelectedCoord('yMm', e.target.value)}
+                  className="w-15 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] tabular-nums text-slate-900"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1 text-slate-600">
+                <span>Z</span>
+                <input
+                  type="number"
+                  aria-label="Pozice Z v sestavě (mm)"
+                  min={0}
+                  step={10}
+                  value={selectedPlacement.zMm}
+                  onChange={(e) => updateSelectedCoord('zMm', e.target.value)}
+                  className="w-15 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] tabular-nums text-slate-900"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={handleRotateSelected}
+                className="rounded border border-slate-300 bg-white px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100"
+              >
+                Otočit +90° ({normalizeCabinetRotation(selectedPlacement.rotationDeg)}°)
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="mr-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-white">
+            {getOrientationLabel(yawDeg, pitchDeg)}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setYawDeg(32);
+              setPitchDeg(22);
+              setZoom(1);
+              setDragAxisMode('xz');
+            }}
+            className="rounded px-1.5 py-0.5 font-medium text-slate-700 hover:bg-slate-100"
+          >
+            Izometrie
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setYawDeg(0);
+              setPitchDeg(0);
+              setDragAxisMode('xy');
+            }}
+            className="rounded px-1.5 py-0.5 font-medium text-slate-700 hover:bg-slate-100"
+          >
+            Zepředu
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setYawDeg(0);
+              setPitchDeg(86);
+              setDragAxisMode('xz');
+            }}
+            className="rounded px-1.5 py-0.5 font-medium text-slate-700 hover:bg-slate-100"
+          >
+            Shora
+          </button>
+          <span className="mx-0.5 h-3.5 w-px bg-slate-300" />
+          <button
+            type="button"
+            aria-label="Oddálit pohled sestavy"
+            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+            className="rounded px-1.5 py-0.5 font-bold text-slate-700 hover:bg-slate-100"
+          >
+            −
+          </button>
+          <span className="min-w-9 text-center tabular-nums text-slate-600">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            aria-label="Přiblížit pohled sestavy"
+            onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+            className="rounded px-1.5 py-0.5 font-bold text-slate-700 hover:bg-slate-100"
+          >
+            +
+          </button>
+        </div>
+      </div>
+
+      {/* Row 2: Drag axis mode + snap switch + auto-pack */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-3 py-1 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded border border-slate-300 bg-white p-0.5"
+            role="group"
+            aria-label="Osa tažení skříňky v sestavě"
+          >
+            <button
+              type="button"
+              aria-pressed={dragAxisMode === 'xz'}
+              onClick={() => setDragAxisMode('xz')}
+              className={`rounded px-2 py-0.5 font-semibold transition ${
+                dragAxisMode === 'xz'
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Podlaha / stěna (X, Z → Y)
+            </button>
+            <button
+              type="button"
+              aria-pressed={dragAxisMode === 'xy'}
+              onClick={() => setDragAxisMode('xy')}
+              className={`rounded px-2 py-0.5 font-semibold transition ${
+                dragAxisMode === 'xy'
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Výška / na skříňku (X, Y)
+            </button>
+          </div>
+
+          <label className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={snapEnabled}
+              onChange={(e) => setSnapEnabled(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-700"
+            />
+            Přichytávání (Snap)
+          </label>
+
+          <button
+            type="button"
+            onClick={onArrangeInRow}
+            className="rounded border border-slate-300 bg-white px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100"
+          >
+            Srovnat do řady
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-slate-600">
+          {activeGuides.length > 0 ? (
+            <span className="rounded bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-900">
+              Přichyceno: {activeGuides.map((g) => g.label).join(' · ')}
+            </span>
+          ) : (
+            <span className="tabular-nums">
+              Sestava: Š {Math.round(bounds.maxX - bounds.minX)} × V{' '}
+              {Math.round(bounds.maxY - bounds.minY)} × H {Math.round(bounds.maxZ - bounds.minZ)} mm (
+              {setInstances.length} ks)
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Main 3D/2D Interactive Set Canvas */}
+      <div className="relative min-h-0 w-full flex-1 overflow-hidden">
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          preserveAspectRatio="xMidYMid meet"
+          className={`block h-full w-full select-none touch-none bg-gradient-to-b from-slate-50 via-white to-slate-100/90 ${
+            dragKind === 'cabinet'
+              ? 'cursor-move'
+              : dragKind === 'orbit'
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
+          }`}
+          role="img"
+          aria-label="Přehled celé sestavy skříněk"
+          onPointerDown={handleSvgPointerDown}
+          onPointerMove={handleSvgPointerMove}
+          onPointerUp={endAnyDrag}
+          onPointerLeave={endAnyDrag}
+          onPointerCancel={endAnyDrag}
+          onWheel={(e) => {
+            e.preventDefault();
+            const delta = e.deltaY < 0 ? 0.1 : -0.1;
+            setZoom((z) => Math.max(0.5, Math.min(2.2, Number((z + delta).toFixed(2)))));
+          }}
+        >
+          {/* Back Wall (Z = 0) and Floor (Y = 0) */}
+          {viewingWallFront && (
+            <g className="pointer-events-none">
+              <polygon
+                points={`${wBL.sx},${wBL.sy} ${wBR.sx},${wBR.sy} ${wTR.sx},${wTR.sy} ${wTL.sx},${wTL.sy}`}
+                fill="#e2e8f0"
+                fillOpacity={0.38}
+                stroke="#94a3b8"
+                strokeWidth="1.2"
+              />
+              <line
+                x1={counterGuideA.sx}
+                y1={counterGuideA.sy}
+                x2={counterGuideB.sx}
+                y2={counterGuideB.sy}
+                stroke="#cbd5e1"
+                strokeWidth="0.9"
+                strokeDasharray="4 4"
+              />
+              <line
+                x1={upperGuideA.sx}
+                y1={upperGuideA.sy}
+                x2={upperGuideB.sx}
+                y2={upperGuideB.sy}
+                stroke="#cbd5e1"
+                strokeWidth="0.9"
+                strokeDasharray="4 4"
+              />
+              <text
+                x={wallLabelPt.sx}
+                y={wallLabelPt.sy}
+                fontSize="10"
+                fontWeight="600"
+                fill="#64748b"
+              >
+                Stěna (Z = 0 · zatlačením do stěny vyjedete nahoru)
+              </text>
+            </g>
+          )}
+          <polygon
+            points={`${f0.sx},${f0.sy} ${f1.sx},${f1.sy} ${f2.sx},${f2.sy} ${f3.sx},${f3.sy}`}
+            fill="#e2e8f0"
+            fillOpacity={0.32}
+            stroke="#cbd5e1"
+            strokeWidth="1"
+            strokeDasharray="5 4"
+          />
+          <line
+            x1={wBL.sx}
+            y1={wBL.sy}
+            x2={wBR.sx}
+            y2={wBR.sy}
+            stroke="#475569"
+            strokeWidth="1.8"
+          />
+
+          {orderedQuads.map((q) => {
+            const pts = getBspQuadCorners(q).map(project);
+            const ptsStr = pts.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' ');
+            const allEdgesStroked =
+              q.strokeEdges[0] && q.strokeEdges[1] && q.strokeEdges[2] && q.strokeEdges[3];
+
+            return (
+              <g
+                key={q.id}
+                onPointerDown={(e) => {
+                  const targetInstance = q.instanceId ?? q.cabinetId;
+                  if (targetInstance) {
+                    startCabinetDrag(e, targetInstance);
+                  }
+                }}
+                className={q.instanceId || q.cabinetId ? 'cursor-move' : undefined}
+              >
+                <title>{q.title}</title>
+                <polygon
+                  points={ptsStr}
+                  fill={q.fill}
+                  stroke={allEdgesStroked ? q.stroke : 'none'}
+                  strokeWidth={allEdgesStroked ? q.strokeWidth : 0}
+                  strokeLinejoin="round"
+                />
+                {!allEdgesStroked &&
+                  ([0, 1, 2, 3] as const).map((edgeIdx) => {
+                    if (!q.strokeEdges[edgeIdx]) return null;
+                    const a = pts[edgeIdx];
+                    const b = pts[(edgeIdx + 1) % 4];
+                    return (
+                      <line
+                        key={edgeIdx}
+                        x1={a.sx.toFixed(1)}
+                        y1={a.sy.toFixed(1)}
+                        x2={b.sx.toFixed(1)}
+                        y2={b.sy.toFixed(1)}
+                        stroke={q.stroke}
+                        strokeWidth={q.strokeWidth}
+                        strokeLinecap="round"
+                      />
+                    );
+                  })}
+                {renderVisibleConnectionsForQuad(q, connectionMarkers, project, drawnSetMarkerIds)}
+              </g>
+            );
+          })}
+
+          {/* Snap plane guides */}
+          {activeGuides.map((g, idx) => {
+            let gA: ProjectedPoint;
+            let gB: ProjectedPoint;
+            if (g.axis === 'x') {
+              gA = project({ x: g.valueMm, y: 0, z: fMinZ });
+              gB = project({ x: g.valueMm, y: 0, z: fMaxZ });
+            } else if (g.axis === 'z') {
+              gA = project({ x: fMinX, y: 0, z: g.valueMm });
+              gB = project({ x: fMaxX, y: 0, z: g.valueMm });
+            } else {
+              gA = project({ x: fMinX, y: g.valueMm, z: bounds.minZ });
+              gB = project({ x: fMaxX, y: g.valueMm, z: bounds.maxZ });
+            }
+            return (
+              <line
+                key={`${g.axis}-${idx}`}
+                x1={gA.sx}
+                y1={gA.sy}
+                x2={gB.sx}
+                y2={gB.sy}
+                stroke="#059669"
+                strokeWidth="2"
+                strokeDasharray="6 3"
+                className="pointer-events-none"
+              />
+            );
+          })}
+
+          {/* Selected cabinet vertical lift handle */}
+          {selectedInstance && liftHandlePt && (
+            <g
+              onPointerDown={(e) => startCabinetDrag(e, selectedInstance.instanceId, 'y')}
+              className="cursor-ns-resize"
+            >
+              <title>Tažením nahoru/dolů změníte výšku a položíte skříňku na jinou</title>
+              <rect
+                x={liftHandlePt.sx - 24}
+                y={liftHandlePt.sy - 11}
+                width={48}
+                height={20}
+                rx={10}
+                fill="#047857"
+                stroke="#ffffff"
+                strokeWidth="1.5"
+              />
+              <text
+                x={liftHandlePt.sx}
+                y={liftHandlePt.sy + 3}
+                textAnchor="middle"
+                fontSize="10"
+                fontWeight="700"
+                fill="#ffffff"
+              >
+                ↕ Y
+              </text>
+            </g>
+          )}
+        </svg>
+      </div>
+
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white/90 px-3 py-1.5 text-[11px] text-slate-600">
+        <span>
+          Tažením za skříňku ji posouváte po podlaze a zatlačením do stěny (Z = 0) plynule vyjede
+          nahoru na jinou skříňku · tažením za <strong className="text-emerald-800">↕ Y</strong>{' '}
+          změníte výšku přímo · tažením pozadí otáčíte 3D pohled
+        </span>
+        {setInstances.length < 2 && (
+          <span className="font-medium text-emerald-800">
+            Přidejte další skříňku (nebo zvyšte Počet ks) pro skládání vedle sebe a na sebe
+          </span>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -901,14 +2289,16 @@ function TechnicalDrawing2D({
       : [];
 
   return (
-    <div className="bg-white p-2">
-      <svg
-        viewBox={`0 0 ${sheetW} ${sheetH}`}
-        className="h-auto w-full rounded border border-slate-300 bg-white"
-        role="img"
-        aria-label={`Technický výkres 2D pohled zepředu a boční řez skříňky ${cabinet.name}`}
-        onClick={() => onSelectPanel?.('')}
-      >
+    <div className="flex min-h-0 flex-1 flex-col bg-white p-2">
+      <div className="relative min-h-0 w-full flex-1 overflow-hidden rounded border border-slate-300 bg-white">
+        <svg
+          viewBox={`0 0 ${sheetW} ${sheetH}`}
+          preserveAspectRatio="xMidYMid meet"
+          className="block h-full w-full bg-white"
+          role="img"
+          aria-label={`Technický výkres 2D pohled zepředu a boční řez skříňky ${cabinet.name}`}
+          onClick={() => onSelectPanel?.('')}
+        >
         <defs>
           <pattern id="tech-grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
             <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#f1f5f9" strokeWidth="0.7" />
@@ -1479,7 +2869,8 @@ function TechnicalDrawing2D({
             1 : {Math.max(1, Math.round(1 / sharedScale))}
           </text>
         </g>
-      </svg>
+        </svg>
+      </div>
     </div>
   );
 }
@@ -1496,7 +2887,7 @@ export function CabinetPreview2D({
   const setViewMode = onViewModeChange ?? setInternalViewMode;
 
   return (
-    <section className="flex flex-col" aria-label="Přehled skříňky 3D a 2D výkres">
+    <section className="flex min-h-0 flex-1 flex-col" aria-label="Přehled skříňky 3D a 2D výkres">
       {controlledViewMode === undefined && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2">
           <div className="text-xs font-semibold text-slate-800">

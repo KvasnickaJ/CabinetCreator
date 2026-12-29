@@ -17,10 +17,440 @@ export const WORKSPACE_STORAGE_KEY = 'cabinet-configurator:workspace:v2';
 export const DEFAULT_CARCASS_MATERIAL_ID = 33; // DTDL 18 Egger W960 SM Bílá
 export const DEFAULT_BACK_MATERIAL_ID = 463; // HDF 3 Kronospan LAK 101 PE Bílá
 
+export type CabinetRotationDeg = 0 | 90 | 180 | 270;
+
+export interface CabinetPlacement {
+  xMm: number;
+  yMm: number;
+  zMm: number;
+  rotationDeg?: CabinetRotationDeg;
+}
+
+export interface CabinetWorldBox {
+  id: string;
+  name: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface SnapGuide {
+  axis: 'x' | 'y' | 'z';
+  valueMm: number;
+  label: string;
+}
+
+export interface SnapPlacementResult {
+  placement: CabinetPlacement;
+  guides: SnapGuide[];
+}
+
 export interface WorkspaceState {
   project: Project;
   hardwareProfiles: HardwareProfile[];
   selectedCabinetId: string;
+  cabinetPlacements?: Record<string, CabinetPlacement>;
+}
+
+export function normalizeCabinetRotation(deg?: number): CabinetRotationDeg {
+  const norm = (((deg ?? 0) % 360) + 360) % 360;
+  if (norm === 90 || norm === 180 || norm === 270) return norm;
+  return 0;
+}
+
+export function getRotatedCabinetSize(
+  cabinet: Pick<CabinetConfig, 'widthMm' | 'heightMm' | 'depthMm'>,
+  rotationDeg?: number,
+): { widthMm: number; heightMm: number; depthMm: number } {
+  const rot = normalizeCabinetRotation(rotationDeg);
+  return {
+    widthMm: rot === 90 || rot === 270 ? cabinet.depthMm : cabinet.widthMm,
+    heightMm: cabinet.heightMm,
+    depthMm: rot === 90 || rot === 270 ? cabinet.widthMm : cabinet.depthMm,
+  };
+}
+
+export function getCabinetWorldBox(
+  cabinet: Pick<CabinetConfig, 'id' | 'name' | 'widthMm' | 'heightMm' | 'depthMm'>,
+  placement: CabinetPlacement,
+): CabinetWorldBox {
+  const size = getRotatedCabinetSize(cabinet, placement.rotationDeg);
+  return {
+    id: cabinet.id,
+    name: cabinet.name,
+    minX: placement.xMm,
+    maxX: placement.xMm + size.widthMm,
+    minY: placement.yMm,
+    maxY: placement.yMm + size.heightMm,
+    minZ: placement.zMm,
+    maxZ: placement.zMm + size.depthMm,
+  };
+}
+
+export const MAX_VISUAL_SET_INSTANCES_PER_CABINET = 40;
+
+export interface CabinetSetInstance {
+  instanceId: string;
+  cabinet: CabinetConfig;
+  instanceIndex: number;
+  label: string;
+}
+
+export function getCabinetInstanceId(cabinetId: string, instanceIndex: number): string {
+  return instanceIndex === 0 ? cabinetId : `${cabinetId}#${instanceIndex + 1}`;
+}
+
+export function expandCabinetSetInstances(
+  cabinets: ReadonlyArray<CabinetConfig>,
+): CabinetSetInstance[] {
+  const out: CabinetSetInstance[] = [];
+  for (const cab of cabinets) {
+    const qty = Math.min(
+      MAX_VISUAL_SET_INSTANCES_PER_CABINET,
+      Math.max(1, Math.floor(cab.quantity || 1)),
+    );
+    for (let i = 0; i < qty; i += 1) {
+      out.push({
+        instanceId: getCabinetInstanceId(cab.id, i),
+        cabinet: cab,
+        instanceIndex: i,
+        label: qty > 1 ? `${cab.name} (${i + 1}/${qty})` : cab.name,
+      });
+    }
+  }
+  return out;
+}
+
+export function ensureCabinetPlacements(
+  cabinets: ReadonlyArray<CabinetConfig>,
+  existing?: Record<string, CabinetPlacement>,
+): Record<string, CabinetPlacement> {
+  const instances = expandCabinetSetInstances(cabinets);
+  const next: Record<string, CabinetPlacement> = {};
+  let cursorRightX = 0;
+
+  for (const inst of instances) {
+    const raw = existing?.[inst.instanceId];
+    if (
+      raw &&
+      Number.isFinite(raw.xMm) &&
+      Number.isFinite(raw.yMm) &&
+      Number.isFinite(raw.zMm)
+    ) {
+      const rot = normalizeCabinetRotation(raw.rotationDeg);
+      const clean: CabinetPlacement = {
+        xMm: Math.round(raw.xMm),
+        yMm: Math.max(0, Math.round(raw.yMm)),
+        zMm: Math.max(0, Math.round(raw.zMm)),
+        rotationDeg: rot,
+      };
+      next[inst.instanceId] = clean;
+      const size = getRotatedCabinetSize(inst.cabinet, rot);
+      cursorRightX = Math.max(cursorRightX, clean.xMm + size.widthMm);
+    }
+  }
+
+  for (const inst of instances) {
+    if (next[inst.instanceId]) continue;
+    next[inst.instanceId] = {
+      xMm: Math.round(cursorRightX),
+      yMm: 0,
+      zMm: 0,
+      rotationDeg: 0,
+    };
+    cursorRightX += inst.cabinet.widthMm;
+  }
+
+  return next;
+}
+
+export function arrangeCabinetsInRow(
+  cabinets: ReadonlyArray<CabinetConfig>,
+  existing?: Record<string, CabinetPlacement>,
+): Record<string, CabinetPlacement> {
+  const instances = expandCabinetSetInstances(cabinets);
+  const next: Record<string, CabinetPlacement> = {};
+  let cursorX = 0;
+
+  for (const inst of instances) {
+    const rot = normalizeCabinetRotation(existing?.[inst.instanceId]?.rotationDeg);
+    const size = getRotatedCabinetSize(inst.cabinet, rot);
+    next[inst.instanceId] = {
+      xMm: Math.round(cursorX),
+      yMm: 0,
+      zMm: 0,
+      rotationDeg: rot,
+    };
+    cursorX += size.widthMm;
+  }
+
+  return next;
+}
+
+function intervalsOverlap(aMin: number, aMax: number, bMin: number, bMax: number, pad = 0): boolean {
+  return aMin < bMax + pad && aMax > bMin - pad;
+}
+
+export function snapCabinetPlacement(params: {
+  movingSize: { widthMm: number; heightMm: number; depthMm: number };
+  raw: CabinetPlacement;
+  others: ReadonlyArray<CabinetWorldBox>;
+  axisMode: 'xz' | 'xy' | 'y';
+  snapEnabled?: boolean;
+  thresholdMm?: number;
+  wallClamp?: boolean;
+}): SnapPlacementResult {
+  const {
+    movingSize,
+    raw,
+    others,
+    axisMode,
+    snapEnabled = true,
+    thresholdMm = 35,
+    wallClamp = true,
+  } = params;
+  const W = movingSize.widthMm;
+  const H = movingSize.heightMm;
+  const D = movingSize.depthMm;
+  const rot = normalizeCabinetRotation(raw.rotationDeg);
+
+  const clampedRaw: CabinetPlacement = {
+    xMm: Math.round(raw.xMm),
+    yMm: Math.max(0, Math.round(raw.yMm)),
+    zMm: wallClamp ? Math.max(0, Math.round(raw.zMm)) : Math.round(raw.zMm),
+    rotationDeg: rot,
+  };
+
+  if (!snapEnabled) {
+    return { placement: clampedRaw, guides: [] };
+  }
+
+  interface SnapCandidate {
+    value: number;
+    guideValue: number;
+    dist: number;
+    label: string;
+  }
+
+  let bestX: SnapCandidate | null = null;
+  let bestY: SnapCandidate | null = null;
+  let bestZ: SnapCandidate | null = null;
+
+  const tryX = (candidateX: number, guideX: number, label: string, bias = 0) => {
+    const dist = Math.abs(candidateX - raw.xMm) + bias;
+    if (Math.abs(candidateX - raw.xMm) <= thresholdMm && (!bestX || dist < bestX.dist)) {
+      bestX = { value: Math.round(candidateX), guideValue: guideX, dist, label };
+    }
+  };
+
+  const tryY = (candidateY: number, guideY: number, label: string, bias = 0) => {
+    if (candidateY < -0.01) return;
+    const clampedY = Math.max(0, Math.round(candidateY));
+    const dist = Math.abs(clampedY - clampedRaw.yMm) + bias;
+    if (Math.abs(clampedY - clampedRaw.yMm) <= thresholdMm && (!bestY || dist < bestY.dist)) {
+      bestY = { value: clampedY, guideValue: guideY, dist, label };
+    }
+  };
+
+  const tryZ = (candidateZ: number, guideZ: number, label: string, bias = 0) => {
+    if (wallClamp && candidateZ < -0.01) return;
+    const clampedZ = wallClamp ? Math.max(0, Math.round(candidateZ)) : Math.round(candidateZ);
+    const dist = Math.abs(clampedZ - clampedRaw.zMm) + bias;
+    if (Math.abs(clampedZ - clampedRaw.zMm) <= thresholdMm && (!bestZ || dist < bestZ.dist)) {
+      bestZ = { value: clampedZ, guideValue: guideZ, dist, label };
+    }
+  };
+
+  if (axisMode === 'xz' || axisMode === 'xy') {
+    for (const o of others) {
+      const zOverlap = intervalsOverlap(raw.zMm, raw.zMm + D, o.minZ, o.maxZ, thresholdMm);
+      const yOverlap = intervalsOverlap(
+        clampedRaw.yMm,
+        clampedRaw.yMm + H,
+        o.minY,
+        o.maxY,
+        thresholdMm,
+      );
+
+      if (zOverlap && yOverlap) {
+        tryX(o.maxX, o.maxX, `Vedle vpravo od „${o.name}“`);
+        tryX(o.minX - W, o.minX, `Vedle vlevo od „${o.name}“`);
+      }
+      if (axisMode === 'xy') {
+        const alignBias = zOverlap ? 0.5 : 2;
+        tryX(o.minX, o.minX, `Zarovnáno vlevo s „${o.name}“`, alignBias);
+        tryX(o.maxX - W, o.maxX, `Zarovnáno vpravo s „${o.name}“`, alignBias);
+      } else {
+        tryX(o.minX, o.minX, `Zarovnáno vlevo s „${o.name}“`, 2);
+        tryX(o.maxX - W, o.maxX, `Zarovnáno vpravo s „${o.name}“`, 2);
+      }
+    }
+  }
+
+  const finalX = bestX !== null ? (bestX as SnapCandidate).value : clampedRaw.xMm;
+
+  if (axisMode === 'xz') {
+    tryZ(0, 0, 'Ke stěně (Z = 0 mm)', 0.5);
+    for (const o of others) {
+      const xOverlap = intervalsOverlap(finalX, finalX + W, o.minX, o.maxX, thresholdMm);
+      tryZ(o.minZ, o.minZ, `Zarovnáno zezadu s „${o.name}“`, 0.5);
+      tryZ(o.maxZ - D, o.maxZ, `Zarovnáno zepředu s „${o.name}“`, 0.5);
+      if (xOverlap) {
+        tryZ(o.maxZ, o.maxZ, `Před „${o.name}“`, 0);
+        tryZ(o.minZ - D, o.minZ, `Za „${o.name}“`, 0);
+      }
+    }
+  }
+
+  const finalZ = bestZ !== null ? (bestZ as SnapCandidate).value : clampedRaw.zMm;
+
+  if (axisMode === 'xy' || axisMode === 'y') {
+    tryY(0, 0, 'Na podlaze (Y = 0 mm)', 1);
+    for (const o of others) {
+      const footprintOverlap =
+        intervalsOverlap(finalX, finalX + W, o.minX, o.maxX, -1) &&
+        intervalsOverlap(finalZ, finalZ + D, o.minZ, o.maxZ, -1);
+
+      if (footprintOverlap) {
+        tryY(o.maxY, o.maxY, `Na horní ploše „${o.name}“`, 0);
+        if (o.minY >= H) {
+          tryY(o.minY - H, o.minY, `Pod „${o.name}“`, 0);
+        }
+      }
+      tryY(o.minY, o.minY, `Stejná spodní úroveň jako „${o.name}“`, 2);
+      if (o.maxY >= H) {
+        tryY(o.maxY - H, o.maxY, `Zarovnána horní hrana s „${o.name}“`, 2);
+      }
+    }
+  }
+
+  const finalY = bestY !== null ? (bestY as SnapCandidate).value : clampedRaw.yMm;
+  const guides: SnapGuide[] = [];
+  if (bestX !== null) {
+    const picked = bestX as SnapCandidate;
+    guides.push({ axis: 'x', valueMm: picked.guideValue, label: picked.label });
+  }
+  if (bestY !== null) {
+    const picked = bestY as SnapCandidate;
+    guides.push({ axis: 'y', valueMm: picked.guideValue, label: picked.label });
+  }
+  if (bestZ !== null) {
+    const picked = bestZ as SnapCandidate;
+    guides.push({ axis: 'z', valueMm: picked.guideValue, label: picked.label });
+  }
+
+  return {
+    placement: {
+      xMm: finalX,
+      yMm: finalY,
+      zMm: finalZ,
+      rotationDeg: rot,
+    },
+    guides,
+  };
+}
+
+export function resolveFloorWallDragPosition(params: {
+  startPlacement: CabinetPlacement;
+  grabOffset: { x: number; y: number; z: number };
+  hitFloor: { x: number; z: number } | null;
+  hitWall: { x: number; y: number } | null;
+  wallClimbDeadzoneMm?: number;
+}): {
+  rawX: number;
+  rawY: number;
+  rawZ: number;
+  effectiveAxis: 'xz' | 'xy';
+  wallClimbed: boolean;
+} {
+  const {
+    startPlacement,
+    grabOffset,
+    hitFloor,
+    hitWall,
+    wallClimbDeadzoneMm = 15,
+  } = params;
+
+  if (startPlacement.yMm > 0 && startPlacement.zMm <= 1 && hitWall) {
+    const wallRawY = hitWall.y - grabOffset.y;
+    if (wallRawY >= -10) {
+      return {
+        rawX: hitWall.x - grabOffset.x,
+        rawY: Math.max(0, wallRawY),
+        rawZ: 0,
+        effectiveAxis: 'xy',
+        wallClimbed: wallRawY > 0,
+      };
+    }
+    if (hitFloor) {
+      return {
+        rawX: hitFloor.x - grabOffset.x,
+        rawY: 0,
+        rawZ: Math.max(0, hitFloor.z - grabOffset.z),
+        effectiveAxis: 'xz',
+        wallClimbed: false,
+      };
+    }
+  }
+
+  if (hitFloor) {
+    const rawXFloor = hitFloor.x - grabOffset.x;
+    const rawZFloor = hitFloor.z - grabOffset.z;
+
+    if (rawZFloor >= 0) {
+      return {
+        rawX: rawXFloor,
+        rawY: startPlacement.yMm,
+        rawZ: rawZFloor,
+        effectiveAxis: 'xz',
+        wallClimbed: false,
+      };
+    }
+
+    if (-rawZFloor <= wallClimbDeadzoneMm) {
+      return {
+        rawX: rawXFloor,
+        rawY: startPlacement.yMm,
+        rawZ: 0,
+        effectiveAxis: 'xz',
+        wallClimbed: false,
+      };
+    }
+
+    const climbedY = hitWall
+      ? Math.max(0, hitWall.y)
+      : Math.max(0, -rawZFloor - wallClimbDeadzoneMm);
+    const climbedX = hitWall ? hitWall.x - grabOffset.x : rawXFloor;
+
+    return {
+      rawX: climbedX,
+      rawY: climbedY,
+      rawZ: 0,
+      effectiveAxis: 'xy',
+      wallClimbed: true,
+    };
+  }
+
+  if (hitWall) {
+    return {
+      rawX: hitWall.x - grabOffset.x,
+      rawY: Math.max(0, hitWall.y - grabOffset.y),
+      rawZ: 0,
+      effectiveAxis: 'xy',
+      wallClimbed: true,
+    };
+  }
+
+  return {
+    rawX: startPlacement.xMm,
+    rawY: startPlacement.yMm,
+    rawZ: Math.max(0, startPlacement.zMm),
+    effectiveAxis: 'xz',
+    wallClimbed: false,
+  };
 }
 
 function generateId(prefix: string): string {
@@ -39,6 +469,54 @@ function resolveDefaultMaterialId(
   if (exact) return exact.id;
   const fallback = materials.find(fallbackPredicate) ?? materials[0];
   return fallback ? fallback.id : preferredId;
+}
+
+export function computeAutoRabbetDimensions(
+  carcassThicknessMm: number,
+  backThicknessMm: number,
+): { rabbetWidthMm: number; rabbetDepthMm: number } {
+  const rabbetWidthMm = Math.max(1, Number(backThicknessMm.toFixed(1)));
+  const maxValidDepth = Math.max(1, Number((carcassThicknessMm - 2).toFixed(1)));
+  const targetDepth = Math.max(4, Number((carcassThicknessMm - 6).toFixed(1)));
+  return {
+    rabbetWidthMm,
+    rabbetDepthMm: Math.min(maxValidDepth, targetDepth),
+  };
+}
+
+export function syncCabinetAutoBackParams(
+  cabinet: CabinetConfig,
+  materials: MaterialItem[] = getDefaultMaterialsCatalog(),
+): CabinetConfig {
+  const carcassMat = materials.find((m) => m.id === cabinet.carcassMaterialId);
+  const resolvedBackId = cabinet.back?.materialId ?? cabinet.backMaterialId;
+  const backMat = materials.find((m) => m.id === resolvedBackId);
+  const carcassThicknessMm = carcassMat ? carcassMat.thicknessMm : 18;
+  const backThicknessMm = backMat ? backMat.thicknessMm : 3;
+  const { rabbetWidthMm, rabbetDepthMm } = computeAutoRabbetDimensions(
+    carcassThicknessMm,
+    backThicknessMm,
+  );
+
+  if (
+    cabinet.back.grooveWidthMm === backThicknessMm &&
+    cabinet.back.grooveDepthMm === 12 &&
+    cabinet.back.rabbetWidthMm === rabbetWidthMm &&
+    cabinet.back.rabbetDepthMm === rabbetDepthMm
+  ) {
+    return cabinet;
+  }
+
+  return {
+    ...cabinet,
+    back: {
+      ...cabinet.back,
+      grooveWidthMm: backThicknessMm,
+      grooveDepthMm: 12,
+      rabbetWidthMm,
+      rabbetDepthMm,
+    },
+  };
 }
 
 export function mergeHardwareProfiles(customProfiles?: HardwareProfile[]): HardwareProfile[] {
@@ -74,11 +552,18 @@ export function createDefaultCabinet(
   );
   const profile = getHardwareProfileById(profileId);
   const joinery = createDefaultJoineryConfig(profile.id);
+  const carcassMaterial = materials.find((m) => m.id === carcassMaterialId);
   const backMaterial = materials.find((m) => m.id === backMaterialId);
   const back = createDefaultBackParams(backMaterialId);
+  const { rabbetWidthMm, rabbetDepthMm } = computeAutoRabbetDimensions(
+    carcassMaterial ? carcassMaterial.thicknessMm : 18,
+    backMaterial ? backMaterial.thicknessMm : 3,
+  );
   back.mode = 'v-drazce';
   back.grooveWidthMm = backMaterial ? backMaterial.thicknessMm : 3;
   back.grooveDepthMm = 12;
+  back.rabbetWidthMm = rabbetWidthMm;
+  back.rabbetDepthMm = rabbetDepthMm;
 
   return {
     id: generateId('cab'),
@@ -149,6 +634,7 @@ export function createDefaultWorkspaceState(): WorkspaceState {
     project,
     hardwareProfiles: mergeHardwareProfiles(),
     selectedCabinetId: project.cabinets[0].id,
+    cabinetPlacements: ensureCabinetPlacements(project.cabinets),
   };
 }
 
@@ -193,45 +679,92 @@ function normalizeCabinet(raw: Partial<CabinetConfig>, index: number): CabinetCo
   const rawBackId = raw.back?.materialId ?? raw.backMaterialId;
   const backMaterialId = hasMaterial(rawBackId) ? rawBackId : fallback.backMaterialId;
 
-  return {
-    ...fallback,
-    ...raw,
-    id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : fallback.id,
-    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : fallback.name,
-    quantity: typeof raw.quantity === 'number' && raw.quantity >= 1 ? Math.floor(raw.quantity) : 1,
-    widthMm: typeof raw.widthMm === 'number' && raw.widthMm > 0 ? raw.widthMm : fallback.widthMm,
-    heightMm:
-      typeof raw.heightMm === 'number' && raw.heightMm > 0 ? raw.heightMm : fallback.heightMm,
-    depthMm: typeof raw.depthMm === 'number' && raw.depthMm > 0 ? raw.depthMm : fallback.depthMm,
-    carcassMaterialId,
-    frontMaterialId,
-    backMaterialId,
-    bottomMode: raw.bottomMode ?? fallback.bottomMode,
-    plinth: { ...fallback.plinth, ...(raw.plinth ?? {}) },
-    back: { ...fallback.back, ...(raw.back ?? {}), materialId: backMaterialId },
-    joinery: { ...fallback.joinery, ...(raw.joinery ?? {}) },
-    panelGrainOverrides: { ...(raw.panelGrainOverrides ?? {}) },
-    defaultEdgeBanding: { ...fallback.defaultEdgeBanding, ...(raw.defaultEdgeBanding ?? {}) },
-    panelEdgeOverrides: { ...(raw.panelEdgeOverrides ?? {}) },
-    shelves: { ...fallback.shelves, ...(raw.shelves ?? {}) },
-    doors: { ...fallback.doors, ...(raw.doors ?? {}) },
-    drawers: Array.isArray(raw.drawers) ? raw.drawers.map((d) => ({ ...d })) : [],
-  };
+  const baseMode = raw.baseMode ?? fallback.baseMode;
+  const bottomMode =
+    baseMode === 'boky-na-zem' ? 'vložené' : (raw.bottomMode ?? fallback.bottomMode);
+
+  return syncCabinetAutoBackParams(
+    {
+      ...fallback,
+      ...raw,
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : fallback.id,
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : fallback.name,
+      quantity:
+        typeof raw.quantity === 'number' && raw.quantity >= 1 ? Math.floor(raw.quantity) : 1,
+      widthMm:
+        typeof raw.widthMm === 'number' && raw.widthMm > 0 ? raw.widthMm : fallback.widthMm,
+      heightMm:
+        typeof raw.heightMm === 'number' && raw.heightMm > 0 ? raw.heightMm : fallback.heightMm,
+      depthMm:
+        typeof raw.depthMm === 'number' && raw.depthMm > 0 ? raw.depthMm : fallback.depthMm,
+      carcassMaterialId,
+      frontMaterialId,
+      backMaterialId,
+      baseMode,
+      bottomMode,
+      plinth: { ...fallback.plinth, ...(raw.plinth ?? {}) },
+      back: { ...fallback.back, ...(raw.back ?? {}), materialId: backMaterialId },
+      joinery: { ...fallback.joinery, ...(raw.joinery ?? {}) },
+      panelGrainOverrides: { ...(raw.panelGrainOverrides ?? {}) },
+      defaultEdgeBanding: {
+        ...fallback.defaultEdgeBanding,
+        ...(raw.defaultEdgeBanding ?? {}),
+      },
+      panelEdgeOverrides: { ...(raw.panelEdgeOverrides ?? {}) },
+      shelves: { ...fallback.shelves, ...(raw.shelves ?? {}) },
+      doors: { ...fallback.doors, ...(raw.doors ?? {}) },
+      drawers: Array.isArray(raw.drawers) ? raw.drawers.map((d) => ({ ...d })) : [],
+    },
+    materials,
+  );
 }
 
 export function serializeProjectForExport(
   project: Project,
   hardwareProfiles?: HardwareProfile[],
+  cabinetPlacements?: Record<string, CabinetPlacement>,
 ): string {
-  const payload = hardwareProfiles
-    ? { ...project, hardwareProfiles }
-    : project;
+  const payload = {
+    ...project,
+    ...(hardwareProfiles ? { hardwareProfiles } : {}),
+    ...(cabinetPlacements ? { cabinetPlacements } : {}),
+  };
   return JSON.stringify(payload, null, 2);
+}
+
+function parseRawPlacements(
+  raw: unknown,
+): Record<string, CabinetPlacement> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, CabinetPlacement> = {};
+  for (const [id, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const rec = val as Record<string, unknown>;
+    if (
+      typeof rec.xMm === 'number' &&
+      Number.isFinite(rec.xMm) &&
+      typeof rec.yMm === 'number' &&
+      Number.isFinite(rec.yMm) &&
+      typeof rec.zMm === 'number' &&
+      Number.isFinite(rec.zMm)
+    ) {
+      out[id] = {
+        xMm: Math.round(rec.xMm),
+        yMm: Math.max(0, Math.round(rec.yMm)),
+        zMm: Math.round(rec.zMm),
+        rotationDeg: normalizeCabinetRotation(
+          typeof rec.rotationDeg === 'number' ? rec.rotationDeg : 0,
+        ),
+      };
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function parseImportedProjectJson(rawJson: string): {
   project: Project;
   hardwareProfiles: HardwareProfile[];
+  cabinetPlacements: Record<string, CabinetPlacement>;
 } {
   let parsed: unknown;
   try {
@@ -289,9 +822,14 @@ export function parseImportedProjectJson(rawJson: string): {
     cabinets: normalizedCabinets,
   };
 
+  const rawPlacements =
+    parseRawPlacements(record.cabinetPlacements) ??
+    parseRawPlacements(projectCandidate.cabinetPlacements);
+
   return {
     project,
     hardwareProfiles: mergeHardwareProfiles(rawProfiles),
+    cabinetPlacements: ensureCabinetPlacements(normalizedCabinets, rawPlacements),
   };
 }
 
@@ -320,6 +858,7 @@ export function loadWorkspaceState(): WorkspaceState {
         selectedCabinetId: selectedExists
           ? (parsed.selectedCabinetId as string)
           : normalized.project.cabinets[0].id,
+        cabinetPlacements: normalized.cabinetPlacements,
       };
     }
 
@@ -329,6 +868,7 @@ export function loadWorkspaceState(): WorkspaceState {
         project: normalized.project,
         hardwareProfiles: normalized.hardwareProfiles,
         selectedCabinetId: normalized.project.cabinets[0].id,
+        cabinetPlacements: normalized.cabinetPlacements,
       };
     }
 

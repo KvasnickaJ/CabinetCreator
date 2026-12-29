@@ -10,7 +10,7 @@ window.__AI_WORKFLOW_DATA__ = {
   "domain": "software",
   "est_budget_hours": 72,
   "prompt_for_telemetry": false,
-  "generated_at": "2026-12-29T17:06:39Z",
+  "generated_at": "2026-12-29T18:16:49Z",
   "summary": {
     "total_parts": 3,
     "passed_parts": 3,
@@ -127,7 +127,7 @@ window.__AI_WORKFLOW_DATA__ = {
       "branch": "feat/cabinet-configurator",
       "handover_ids": [],
       "verified_cmd": "npm run typecheck && npm run lint && npm test && npm run build && human bench/review verified",
-      "updated_at": "2026-12-29T17:06:29Z",
+      "updated_at": "2026-12-29T18:16:37Z",
       "attempts": [
         {
           "attempt": 1,
@@ -152,6 +152,18 @@ window.__AI_WORKFLOW_DATA__ = {
           "human_minutes": null,
           "note": "Implemented Fusion 360-style Czech configurator UI with 3D BSP orbit/2D technical drawing, zoomable CNC SVG viewer, material swatches, whole-board BOM, and persistence",
           "timestamp": "2026-12-29T17:06:29Z"
+        },
+        {
+          "attempt": 3,
+          "outcome": "passed",
+          "ai_credits": null,
+          "tokens_in": null,
+          "tokens_out": null,
+          "tokens_total": null,
+          "ai_minutes": null,
+          "human_minutes": null,
+          "note": "Polished viewport sizing, inspector layout, boky-na-zem bottom constraint, auto edge rabbet sizing, header hardware settings, per-part joinery controls with 3D hardware visuals, and interactive multi-cabinet/multi-quantity set view with back-wall climbing and snapping",
+          "timestamp": "2026-12-29T18:16:37Z"
         }
       ],
       "totals": {

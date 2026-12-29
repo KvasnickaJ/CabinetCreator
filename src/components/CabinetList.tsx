@@ -42,7 +42,7 @@ export function CabinetList({
     <>
       <nav
         aria-label="Správa skříněk v projektu"
-        className="mx-auto flex max-w-[1600px] items-end gap-1 overflow-x-auto px-3 pt-2 whitespace-nowrap sm:px-4"
+        className="mx-auto flex w-full max-w-[1600px] shrink-0 items-end gap-1 overflow-x-auto px-3 pt-2 whitespace-nowrap sm:px-4"
       >
         <span className="mr-1 shrink-0 pb-1.5 text-[11px] font-semibold text-slate-500">
           Skříňky v projektu ({project.cabinets.length}):
