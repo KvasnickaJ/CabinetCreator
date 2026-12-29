@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
+  DEFAULT_HARDWARE_CODES,
   DEFAULT_HARDWARE_PROFILES,
   resolveProfileHardwareItems,
 } from '../data/hardwareProfiles';
-import type { HardwareItem, HardwareProfile } from '../types/cabinet';
+import type { HardwareItem, HardwareProfile, SharedDividerPinMode } from '../types/cabinet';
 
 interface HardwareSettingsModalProps {
   isOpen: boolean;
@@ -39,6 +40,12 @@ export function HardwareSettingsModal({
   const resolved = resolveProfileHardwareItems(draft, hardwareCatalog);
   const joiningHardware = hardwareCatalog.filter(
     (h) => h.category === 'Spojovací kování a materiál',
+  );
+  const shelfPinHardware = hardwareCatalog.filter(
+    (h) =>
+      h.code === DEFAULT_HARDWARE_CODES.shelfPin ||
+      h.code === DEFAULT_HARDWARE_CODES.shelfPinLocking ||
+      h.name.toLowerCase().includes('podpěrka police'),
   );
 
   const handleResetPreset = () => {
@@ -251,6 +258,78 @@ export function HardwareSettingsModal({
                   value={draft.system32PitchMm}
                   onChange={(e) => updateNum('system32PitchMm', e.target.value)}
                   className="mt-1 w-full rounded border border-slate-300 px-2 py-1 tabular-nums"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <h3 className="font-semibold text-slate-900">Systém 32 a podpěrky polic</h3>
+            <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-slate-600" htmlFor="hw-shelf-pin-code">
+                  Výchozí podpěrka police ({resolved.shelfPin?.priceExclVat ?? '—'} Kč)
+                </label>
+                <select
+                  id="hw-shelf-pin-code"
+                  value={draft.shelfPinCode}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, shelfPinCode: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                >
+                  {shelfPinHardware.map((h) => (
+                    <option key={h.code} value={h.code}>
+                      {h.code} — {h.name} ({h.priceExclVat} Kč)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-600" htmlFor="hw-shared-divider-pin-mode">
+                  Vrtání sdílené příčky (Systém 32)
+                </label>
+                <select
+                  id="hw-shared-divider-pin-mode"
+                  value={draft.sharedDividerPinMode}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      sharedDividerPinMode: e.target.value as SharedDividerPinMode,
+                    }))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                >
+                  <option value="shallow-8mm">Mělké otvory (max. 8 mm z každé strany)</option>
+                  <option value="through">Průchozí otvory skrz příčku</option>
+                  <option value="stagger-z">Střídavý posun v ose Z (+32 mm)</option>
+                </select>
+              </div>
+
+              <label className="block" htmlFor="hw-shelf-pin-diameter">
+                <span className="text-slate-600">Průměr otvoru podpěrky Ø (mm)</span>
+                <input
+                  id="hw-shelf-pin-diameter"
+                  type="number"
+                  min="3"
+                  step="0.5"
+                  value={draft.shelfPinHoleDiameterMm}
+                  onChange={(e) => updateNum('shelfPinHoleDiameterMm', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
+                />
+              </label>
+
+              <label className="block" htmlFor="hw-shelf-pin-depth">
+                <span className="text-slate-600">Hloubka otvoru podpěrky (mm)</span>
+                <input
+                  id="hw-shelf-pin-depth"
+                  type="number"
+                  min="4"
+                  step="0.5"
+                  value={draft.shelfPinHoleDepthMm}
+                  onChange={(e) => updateNum('shelfPinHoleDepthMm', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
                 />
               </label>
             </div>

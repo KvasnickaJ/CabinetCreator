@@ -3,6 +3,13 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import {
+  addShelfToZone,
+  createEmptyInteriorZone,
+  splitZoneNode,
+  updateDividerJointOverride,
+  updateZoneSystem32,
+} from '../engine';
+import {
   createDefaultProject,
   loadWorkspaceState,
   parseImportedProjectJson,
@@ -471,5 +478,290 @@ describe('Cabinet Configurator App UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Srovnat do řady' }));
     expect((screen.getByLabelText('Výška Y v sestavě (mm)') as HTMLInputElement).value).toBe('0');
+  });
+
+  it('supports vertical/horizontal interior splits, fixed/adjustable shelves, System 32, and contextual inspector', () => {
+    render(<App />);
+
+    // Inspector separates cabinet parameters and interior layout into distinct tabs
+    const inspectorTabs = screen.getByRole('tablist', { name: 'Sekce parametrů skříňky' });
+    expect(within(inspectorTabs).getByRole('tab', { name: 'Skříňka' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.queryByLabelText('Vnitřní členění skříňky')).not.toBeInTheDocument();
+
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: /Vnitřní členění/i }));
+    const interiorSection = screen.getByLabelText('Vnitřní členění skříňky');
+    expect(interiorSection).toBeInTheDocument();
+    expect(screen.queryByText('Rozměry a označení skříňky')).not.toBeInTheDocument();
+    expect(within(interiorSection).getByText(/Zóny: 1/)).toBeInTheDocument();
+
+    // Split vertically (Příčka 1) and verify sizing mode ratio -> fixed-mm
+    fireEvent.click(within(interiorSection).getByRole('button', { name: 'Přidat příčku' }));
+    expect(within(interiorSection).getByText(/Zóny: 2/)).toBeInTheDocument();
+    expect(within(interiorSection).getByText(/Příčky\/přepážky: 1/)).toBeInTheDocument();
+
+    const splitModeSelect = within(interiorSection).getByLabelText(
+      /Režim velikostí:/i,
+    ) as HTMLSelectElement;
+    fireEvent.change(splitModeSelect, { target: { value: 'fixed-mm' } });
+    const col1Input = within(interiorSection).getByLabelText(
+      /Sloupec 1 \(mm\)/i,
+    ) as HTMLInputElement;
+    fireEvent.change(col1Input, { target: { value: '250' } });
+    expect(within(interiorSection).getByText(/Zbytek:\s*296 mm/)).toBeInTheDocument();
+
+    // Select Z2 and split horizontally (Pevná přepážka 1) -> 3 zones
+    fireEvent.click(within(interiorSection).getByRole('button', { name: /Z2 ·/ }));
+    fireEvent.click(
+      within(interiorSection).getByRole('button', { name: 'Přidat pevnou přepážku' }),
+    );
+    expect(within(interiorSection).getByText(/Zóny: 3/)).toBeInTheDocument();
+    expect(within(interiorSection).getByText(/Příčky\/přepážky: 2/)).toBeInTheDocument();
+
+    // Remove the horizontal split cleanly -> back to 2 zones
+    fireEvent.click(
+      within(interiorSection).getByRole('button', {
+        name: /Odstranit dělení Vodorovné dělení/i,
+      }),
+    );
+    expect(within(interiorSection).getByText(/Zóny: 2/)).toBeInTheDocument();
+
+    // Add fixed & adjustable shelves in Z1 and configure setback, clearance, pin SKU, System 32
+    fireEvent.click(within(interiorSection).getByRole('button', { name: /Z1 ·/ }));
+    fireEvent.click(within(interiorSection).getByRole('button', { name: '+ Pevná police' }));
+    fireEvent.click(
+      within(interiorSection).getByRole('button', { name: '+ Přestavitelná police' }),
+    );
+    expect(within(interiorSection).getByText(/Pevné police: 1/)).toBeInTheDocument();
+    expect(within(interiorSection).getAllByText(/Přestavitelné: 1/).length).toBeGreaterThanOrEqual(
+      1,
+    );
+
+    fireEvent.change(within(interiorSection).getByLabelText('Odsazení zepředu (mm)'), {
+      target: { value: '10' },
+    });
+    fireEvent.change(within(interiorSection).getByLabelText('Boční vůle / strana (mm)'), {
+      target: { value: '2' },
+    });
+    fireEvent.change(within(interiorSection).getByLabelText('Typ podpěrky police'), {
+      target: { value: 'M0100203' },
+    });
+
+    // Test shelf drilling presets: 0 (shelf only), ±1, ±2, then System 32 full-zone
+    const rangeSelect = within(interiorSection).getByLabelText('Rozsah otvorů');
+    const threeDSvg = screen.getByRole('img', { name: /3D pohled na skříňku/i });
+
+    fireEvent.change(rangeSelect, { target: { value: 'around-0' } });
+    const count0 = threeDSvg.querySelectorAll('[data-connection-kind="sys32"]').length;
+    fireEvent.change(rangeSelect, { target: { value: 'around-1' } });
+    const count1 = threeDSvg.querySelectorAll('[data-connection-kind="sys32"]').length;
+    fireEvent.change(rangeSelect, { target: { value: 'around-2' } });
+    const count2 = threeDSvg.querySelectorAll('[data-connection-kind="sys32"]').length;
+    expect(count0).toBeGreaterThan(0);
+    expect(count1).toBeGreaterThan(count0);
+    expect(count2).toBeGreaterThan(count1);
+
+    // Switch System 32 to full-zone and shared divider mode to through
+    fireEvent.change(rangeSelect, {
+      target: { value: 'full-zone' },
+    });
+    fireEvent.change(within(interiorSection).getByLabelText('Sdílená příčka (Systém 32)'), {
+      target: { value: 'through' },
+    });
+
+    // Verify 3D view renders System 32 holes, shelf pins (M0100203), and does NOT misclassify Ø5 through pins as konfirmat
+    expect(threeDSvg.querySelectorAll('[data-connection-kind="sys32"]').length).toBeGreaterThan(
+      count2,
+    );
+    expect(threeDSvg.querySelectorAll('[data-connection-kind="konfirmat"]').length).toBe(0);
+    expect(
+      threeDSvg.querySelectorAll('[data-hardware-kind="shelf-pin"][data-pin-code="M0100203"]')
+        .length,
+    ).toBeGreaterThan(0);
+
+    // Click interior panel Příčka 1 in 3D BSP -> opens contextual Vybraný dílec inspector with isolated grain & joinery overrides
+    const dividerGroup = Array.from(threeDSvg.querySelectorAll('g.cursor-pointer')).find((g) =>
+      g.querySelector('title')?.textContent?.includes('· Příčka 1:'),
+    );
+    expect(dividerGroup).toBeDefined();
+    if (dividerGroup) {
+      fireEvent.click(dividerGroup);
+      const partCard = screen.getByLabelText(/Parametry vybraného dílce Příčka 1/i);
+      expect(partCard).toBeInTheDocument();
+      fireEvent.change(within(partCard).getByLabelText('Směr vláken dílce'), {
+        target: { value: 'vodorovne' },
+      });
+      expect(
+        (within(partCard).getByLabelText('Směr vláken dílce') as HTMLSelectElement).value,
+      ).toBe('vodorovne');
+      expect(within(partCard).getByLabelText('Typ spojení dílce')).toBeInTheDocument();
+      expect(within(partCard).getByLabelText('Plocha pro matici excentru')).toBeInTheDocument();
+      fireEvent.click(within(partCard).getByRole('button', { name: 'Zrušit výběr' }));
+    }
+
+    // Click adjustable shelf via inspector "Dílec" shortcut -> verifies adjustable shelf contextual card & System 32 controls
+    const interiorAfterClose = screen.getByLabelText('Vnitřní členění skříňky');
+    const shelfPartBtns = within(interiorAfterClose).getAllByRole('button', { name: 'Dílec' });
+    fireEvent.click(shelfPartBtns[1]);
+    const adjCard = screen.getByLabelText(/Parametry vybraného dílce Přestavitelná police 1/i);
+    expect(adjCard).toBeInTheDocument();
+    expect(within(adjCard).getByLabelText('Typ podpěrky police')).toBeInTheDocument();
+    expect(within(adjCard).getByLabelText('Rozsah děr')).toBeInTheDocument();
+    fireEvent.click(within(adjCard).getByRole('button', { name: 'Zrušit výběr' }));
+
+    // Verify 2D technical elevation shows interior dividers, shelves, System 32 rows, shelf pins, and clickable zone badges
+    fireEvent.click(screen.getByRole('button', { name: '2D oba pohledy' }));
+    const techSvg = screen.getByRole('img', { name: /Technický výkres 2D/i });
+    expect(techSvg.querySelectorAll('[data-connection-kind="sys32"]').length).toBeGreaterThan(0);
+    expect(
+      techSvg.querySelectorAll('[data-hardware-kind="shelf-pin"][data-pin-code="M0100203"]')
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByTestId('selected-zone-highlight-2d')).toBeInTheDocument();
+    fireEvent.click(within(techSvg).getByRole('button', { name: 'Vybrat zónu Z2' }));
+    expect(screen.getByLabelText('Vnitřní členění skříňky')).toHaveTextContent(/Vybraná zóna Z2/);
+
+    // Verify CNC SVG shows System 32 holes on Bok levý & Příčka 1
+    fireEvent.click(screen.getByRole('button', { name: 'CNC výkres dílce' }));
+    const cncSelect = screen.getByLabelText('Dílec:') as HTMLSelectElement;
+    const prickaOption = Array.from(cncSelect.options).find((o) =>
+      o.textContent?.includes('Příčka 1'),
+    );
+    expect(prickaOption).toBeDefined();
+    if (prickaOption) {
+      fireEvent.change(cncSelect, { target: { value: prickaOption.value } });
+    }
+    const horniSvg = screen.getByTestId('cnc-face-view-Horní');
+    expect(horniSvg.querySelectorAll('svg circle').length).toBeGreaterThan(4);
+    const hasSys32Tooltip = Array.from(horniSvg.querySelectorAll('svg title')).some((t) =>
+      t.textContent?.includes('Ø 5 mm'),
+    );
+    expect(hasSys32Tooltip).toBe(true);
+
+    // Order Entry tab lists interior panels & System 32 Ø5 rows
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    expect(screen.getByText('Příčka 1')).toBeInTheDocument();
+    expect(screen.getByText('Pevná police 1')).toBeInTheDocument();
+    expect(screen.getByText('Přestavitelná police 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Rozbalit všechna CNC' }));
+    expect(screen.getAllByText('Průchozí').length).toBeGreaterThan(0);
+
+    // Hardware BOM lists locking shelf pin M0100203 (4 ks) with 21% VAT totals
+    fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
+    const pinRow = screen.getByText('M0100203').closest('tr');
+    expect(pinRow).not.toBeNull();
+    if (pinRow) {
+      expect(within(pinRow).getByText('4 ks')).toBeInTheDocument();
+      expect(within(pinRow).getByText(/10,65\s*Kč/)).toBeInTheDocument();
+    }
+  });
+
+  it('edits System 32 shelf-pin profile defaults in HardwareSettingsModal', () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nastavení kování projektu' }));
+    const hwDialog = screen.getByRole('dialog', { name: 'Nastavení kování projektu' });
+
+    const pinSelect = within(hwDialog).getByLabelText(
+      /Výchozí podpěrka police/i,
+    ) as HTMLSelectElement;
+    const sharedSelect = within(hwDialog).getByLabelText(
+      /Vrtání sdílené příčky/i,
+    ) as HTMLSelectElement;
+    const diaInput = within(hwDialog).getByLabelText(
+      /Průměr otvoru podpěrky/i,
+    ) as HTMLInputElement;
+    const depthInput = within(hwDialog).getByLabelText(
+      /Hloubka otvoru podpěrky/i,
+    ) as HTMLInputElement;
+
+    expect(pinSelect.value).toBe('M0100121');
+    expect(sharedSelect.value).toBe('shallow-8mm');
+    expect(diaInput.value).toBe('5');
+    expect(depthInput.value).toBe('10');
+
+    fireEvent.change(pinSelect, { target: { value: 'M0100203' } });
+    fireEvent.change(sharedSelect, { target: { value: 'stagger-z' } });
+    fireEvent.change(depthInput, { target: { value: '12' } });
+    fireEvent.click(within(hwDialog).getByRole('button', { name: 'Uložit pro celý projekt' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nastavení kování projektu' }));
+    const reopened = screen.getByRole('dialog', { name: 'Nastavení kování projektu' });
+    expect(
+      (within(reopened).getByLabelText(/Výchozí podpěrka police/i) as HTMLSelectElement).value,
+    ).toBe('M0100203');
+    expect(
+      (within(reopened).getByLabelText(/Vrtání sdílené příčky/i) as HTMLSelectElement).value,
+    ).toBe('stagger-z');
+    expect(
+      (within(reopened).getByLabelText(/Hloubka otvoru podpěrky/i) as HTMLInputElement).value,
+    ).toBe('12');
+  });
+
+  it('migrates legacy Stage 1 localStorage/JSON without interior and round-trips full Stage 2 layouts', () => {
+    const legacyProject = createDefaultProject();
+    delete legacyProject.cabinets[0].interior;
+    delete legacyProject.cabinets[0].panelKeyGrainOverrides;
+
+    const legacyJson = JSON.stringify(legacyProject);
+    const migrated = parseImportedProjectJson(legacyJson);
+    expect(migrated.project.cabinets[0].interior).toEqual({
+      id: 'zone-root',
+      kind: 'zone',
+      shelves: [],
+    });
+    expect(migrated.project.cabinets[0].panelKeyGrainOverrides).toEqual({});
+
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, legacyJson);
+    const loadedLegacy = loadWorkspaceState();
+    expect(loadedLegacy.project.cabinets[0].interior).toEqual({
+      id: 'zone-root',
+      kind: 'zone',
+      shelves: [],
+    });
+
+    // Build rich Stage 2 layout and verify JSON export/import round-trip
+    let tree = splitZoneNode(createEmptyInteriorZone(), 'zone-root', 'vertical', {
+      sizingMode: 'fixed-mm',
+      sizes: [260, 1],
+      splitId: 'sv-1',
+    });
+    tree = updateDividerJointOverride(tree, 'sv-1', 0, {
+      visibility: 'Viditelná',
+      camHousingFace: 'Spodní',
+    });
+    tree = splitZoneNode(tree, 'sv-1-z2', 'horizontal', {
+      sizingMode: 'ratio',
+      sizes: [1, 2],
+      splitId: 'sh-1',
+    });
+    tree = addShelfToZone(tree, 'sv-1-z1', {
+      id: 'adj-1',
+      kind: 'adjustable',
+      positionMode: 'from-bottom-mm',
+      positionMm: 220,
+      sideClearanceMm: 1.5,
+      setbackFrontMm: 8,
+      shelfPinCode: 'M0100203',
+    });
+    tree = updateZoneSystem32(tree, 'sv-1-z1', {
+      enabled: true,
+      rangeMode: 'full-zone',
+      sharedDividerPinMode: 'stagger-z',
+      frontOffsetMm: 45,
+    });
+
+    const stage2Project = createDefaultProject();
+    stage2Project.cabinets[0].interior = tree;
+    stage2Project.cabinets[0].panelKeyGrainOverrides = { 'pricka-1': 'vodorovne' };
+
+    const exported = serializeProjectForExport(stage2Project);
+    const reimported = parseImportedProjectJson(exported);
+    expect(reimported.project.cabinets[0].interior).toEqual(tree);
+    expect(reimported.project.cabinets[0].panelKeyGrainOverrides).toEqual({
+      'pricka-1': 'vodorovne',
+    });
   });
 });

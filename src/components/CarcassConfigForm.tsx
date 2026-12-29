@@ -1,10 +1,29 @@
 import { useState } from 'react';
 import {
+  DEFAULT_HARDWARE_PROFILES,
   PLINTH_CLIP_LABELS,
   PLINTH_LEG_HEIGHT_BY_CODE,
 } from '../data/hardwareProfiles';
-import type { CalculatedPanel } from '../engine';
-import { computeAutoRabbetDimensions } from '../utils/storage';
+import {
+  type CalculatedPanel,
+  type CalculatedZone,
+  createEmptyInteriorZone,
+  findLayoutNodeById,
+  getDefaultHardwareCatalog,
+  removeShelfFromZone,
+  removeSplitNode,
+  updateDividerJointOverride,
+  updateShelfInZone,
+  updateZoneSystem32,
+} from '../engine';
+import {
+  computeAutoRabbetDimensions,
+  getShelfPinOptions,
+  getSystem32RangePresetValue,
+  patchFromSystem32RangePreset,
+  resolveInteriorPanelOwner,
+  SYSTEM32_RANGE_PRESETS,
+} from '../utils/storage';
 import type {
   BackMode,
   BaseMode,
@@ -12,23 +31,42 @@ import type {
   CabinetConfig,
   CabinetPartRole,
   CarcassJointId,
+  CncFace,
   DowelMode,
   EdgeBandingSpec,
   EdgeBandingThicknessMm,
+  HardwareItem,
+  HardwareProfile,
+  InteriorJointOverride,
   JoineryMethod,
   JointVisibility,
+  LayoutZoneNode,
   MaterialItem,
   PanelCncEdges,
   PanelGrainOrientation,
+  SharedDividerPinMode,
+  ShelfPositionMode,
   TopMode,
+  ZoneShelfItem,
 } from '../types/cabinet';
+import { InteriorLayoutEditor } from './InteriorLayoutEditor';
 import { MaterialSampleSwatches } from './MaterialPicker';
+
+export type InspectorTab = 'cabinet' | 'interior';
 
 interface CarcassConfigFormProps {
   cabinet: CabinetConfig;
   carcassMaterial: MaterialItem;
   backMaterial: MaterialItem;
   calculatedPanels: CalculatedPanel[];
+  zones?: CalculatedZone[];
+  hardwareProfile?: HardwareProfile;
+  hardwareCatalog?: HardwareItem[];
+  selectedZoneId?: string;
+  activeTab?: InspectorTab;
+  onTabChange?: (tab: InspectorTab) => void;
+  onSelectZone?: (zoneId: string) => void;
+  onSelectPanel?: (panelId: string) => void;
   selectedPanelId?: string;
   onClearSelectedPanel?: () => void;
   onChange: (updated: CabinetConfig) => void;
@@ -37,6 +75,12 @@ interface CarcassConfigFormProps {
 }
 
 const EDGE_OPTIONS: EdgeBandingThicknessMm[] = [0, 0.4, 0.45, 1, 2];
+
+function formatGrainLabel(grain: PanelGrainOrientation): string {
+  if (grain === 'vodorovne') return 'vodorovně';
+  if (grain === 'libovolne') return 'libovolně';
+  return 'svisle';
+}
 
 const DEFAULT_ABS_EDGES: EdgeBandingSpec = {
   frontMm: 2,
@@ -52,6 +96,8 @@ const GRAIN_ROLES: Array<{ role: CabinetPartRole; label: string }> = [
   { role: 'puda', label: 'Půda' },
   { role: 'trnoz', label: 'Trnože' },
   { role: 'zada', label: 'Záda' },
+  { role: 'pricka', label: 'Příčky / přepážky' },
+  { role: 'police', label: 'Police' },
   { role: 'sokl', label: 'Sokl' },
 ];
 
@@ -71,6 +117,14 @@ export function CarcassConfigForm({
   carcassMaterial,
   backMaterial,
   calculatedPanels,
+  zones = [],
+  hardwareProfile,
+  hardwareCatalog,
+  selectedZoneId,
+  activeTab: controlledActiveTab,
+  onTabChange,
+  onSelectZone,
+  onSelectPanel,
   selectedPanelId,
   onClearSelectedPanel,
   onChange,
@@ -79,6 +133,28 @@ export function CarcassConfigForm({
 }: CarcassConfigFormProps) {
   const [selectedEdgePanelKey, setSelectedEdgePanelKey] = useState<string>('bok-levy');
   const [forceCustomAbsCabId, setForceCustomAbsCabId] = useState<string | null>(null);
+  const [internalZoneId, setInternalZoneId] = useState<string>('zone-root');
+  const [internalTab, setInternalTab] = useState<InspectorTab>('cabinet');
+
+  const activeTab = controlledActiveTab ?? internalTab;
+  const setActiveTab = (tab: InspectorTab) => {
+    if (onTabChange) {
+      onTabChange(tab);
+    } else {
+      setInternalTab(tab);
+      onClearSelectedPanel?.();
+    }
+  };
+
+  const resolvedProfile = hardwareProfile ?? DEFAULT_HARDWARE_PROFILES[0];
+  const resolvedHardwareCatalog = hardwareCatalog ?? getDefaultHardwareCatalog();
+  const interiorRoot = cabinet.interior ?? createEmptyInteriorZone();
+  const effectiveSelectedZoneId = selectedZoneId ?? internalZoneId;
+  const handleSelectZone = onSelectZone ?? setInternalZoneId;
+  const shelfPinOptions = getShelfPinOptions(resolvedHardwareCatalog);
+  const interiorBadgeCount =
+    zones.reduce((acc, z) => acc + z.fixedShelfCount + z.adjustableShelfCount, 0) +
+    Math.max(0, zones.length - 1);
 
   const hasCustomAbsValues =
     cabinet.defaultEdgeBanding.frontMm !== DEFAULT_ABS_EDGES.frontMm ||
@@ -100,6 +176,47 @@ export function CarcassConfigForm({
   const selectedEntry = selectedPanelId
     ? panelEntries.find((entry) => entry.panel.id === selectedPanelId) ?? null
     : null;
+
+  const isSelectedInteriorPanel = Boolean(
+    selectedEntry &&
+      (selectedEntry.panel.role === 'pricka' || selectedEntry.panel.role === 'police'),
+  );
+  const selectedInteriorOwner =
+    selectedEntry && isSelectedInteriorPanel
+      ? resolveInteriorPanelOwner(interiorRoot, selectedEntry.key)
+      : null;
+  const selectedShelfZoneNodeRaw =
+    selectedInteriorOwner?.kind === 'shelf'
+      ? findLayoutNodeById(interiorRoot, selectedInteriorOwner.zoneId)
+      : null;
+  const selectedShelfZoneNode: LayoutZoneNode | null =
+    selectedShelfZoneNodeRaw && selectedShelfZoneNodeRaw.kind === 'zone'
+      ? selectedShelfZoneNodeRaw
+      : null;
+  const selectedShelfZoneCalc =
+    selectedInteriorOwner?.kind === 'shelf'
+      ? zones.find((z) => z.id === selectedInteriorOwner.zoneId) ?? null
+      : null;
+
+  const updateInteriorOverride = (
+    currentOverride: InteriorJointOverride | undefined,
+    patch: Partial<InteriorJointOverride>,
+    apply: (nextOverride: InteriorJointOverride | undefined) => void,
+  ) => {
+    const merged: InteriorJointOverride = { ...(currentOverride ?? {}), ...patch };
+    for (const k of Object.keys(merged) as Array<keyof InteriorJointOverride>) {
+      if (merged[k] === undefined) delete merged[k];
+    }
+    apply(Object.keys(merged).length > 0 ? merged : undefined);
+  };
+
+  const getInteriorJoinerySelectValue = (ov?: InteriorJointOverride): string => {
+    if (ov?.method === 'kolik') return 'kolik';
+    if (ov?.visibility) return ov.visibility;
+    if (ov?.method === 'konfirmat') return 'Skrytá';
+    if (ov?.method === 'excentr-kolik') return 'Viditelná';
+    return 'DEFAULT';
+  };
 
   const updateNumberField = (
     field: 'quantity' | 'widthMm' | 'heightMm' | 'depthMm' | 'trnozWidthMm',
@@ -220,7 +337,55 @@ export function CarcassConfigForm({
   };
 
   return (
-    <div className="space-y-2.5 p-2.5 text-xs">
+    <div className="text-xs">
+      {/* Top inspector tabs separating Cabinet parameters from Interior Layout */}
+      <div className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 px-2.5 py-2 backdrop-blur-xs">
+        <div
+          className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-white p-0.5"
+          role="tablist"
+          aria-label="Sekce parametrů skříňky"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!selectedEntry && activeTab === 'cabinet'}
+            onClick={() => setActiveTab('cabinet')}
+            className={`rounded-md px-2 py-1 text-xs font-semibold transition ${
+              !selectedEntry && activeTab === 'cabinet'
+                ? 'bg-emerald-700 text-white shadow-2xs'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            Skříňka
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!selectedEntry && activeTab === 'interior'}
+            onClick={() => setActiveTab('interior')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition ${
+              !selectedEntry && activeTab === 'interior'
+                ? 'bg-emerald-700 text-white shadow-2xs'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <span>Vnitřní členění</span>
+            {interiorBadgeCount > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                  !selectedEntry && activeTab === 'interior'
+                    ? 'bg-emerald-900/40 text-white'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {interiorBadgeCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-2.5 p-2.5">
       {/* 0. Kontextový inspektor vybraného dílce (nahrazuje parametry celé skříňky) */}
       {selectedEntry ? (
         <section
@@ -259,8 +424,22 @@ export function CarcassConfigForm({
               </label>
               <select
                 id="selected-panel-grain"
-                value={cabinet.panelGrainOverrides[selectedEntry.panel.role] ?? 'DEFAULT'}
+                value={
+                  isSelectedInteriorPanel
+                    ? (cabinet.panelKeyGrainOverrides?.[selectedEntry.key] ?? 'DEFAULT')
+                    : (cabinet.panelGrainOverrides[selectedEntry.panel.role] ?? 'DEFAULT')
+                }
                 onChange={(e) => {
+                  if (isSelectedInteriorPanel) {
+                    const nextKeyOverrides = { ...(cabinet.panelKeyGrainOverrides ?? {}) };
+                    if (e.target.value === 'DEFAULT') {
+                      delete nextKeyOverrides[selectedEntry.key];
+                    } else {
+                      nextKeyOverrides[selectedEntry.key] = e.target.value as PanelGrainOrientation;
+                    }
+                    onChange({ ...cabinet, panelKeyGrainOverrides: nextKeyOverrides });
+                    return;
+                  }
                   const next = { ...cabinet.panelGrainOverrides };
                   if (e.target.value === 'DEFAULT') {
                     delete next[selectedEntry.panel.role];
@@ -271,7 +450,9 @@ export function CarcassConfigForm({
                 }}
                 className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
               >
-                <option value="DEFAULT">Výchozí ({selectedEntry.panel.grainOrientation})</option>
+                <option value="DEFAULT">
+                  Výchozí ({formatGrainLabel(selectedEntry.panel.grainOrientation)})
+                </option>
                 <option value="svisle">Svisle</option>
                 <option value="vodorovne">Vodorovně</option>
                 <option value="libovolne">Libovolně</option>
@@ -423,6 +604,661 @@ export function CarcassConfigForm({
             )}
           </div>
 
+          {/* Interior divider (Příčka / Pevná přepážka) controls */}
+          {selectedInteriorOwner?.kind === 'divider' && (
+            <div className="mt-2.5 border-t border-emerald-200/80 pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-800">
+                  Spojení a vrtání dílce (CNC)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextInterior = removeSplitNode(
+                      interiorRoot,
+                      selectedInteriorOwner.splitId,
+                      0,
+                    );
+                    onChange({ ...cabinet, interior: nextInterior });
+                    onClearSelectedPanel?.();
+                  }}
+                  className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700 hover:bg-rose-100"
+                >
+                  Odstranit dělení
+                </button>
+              </div>
+
+              <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label
+                    className="block font-medium text-slate-700"
+                    htmlFor="selected-interior-joinery-type"
+                  >
+                    Typ spojení dílce
+                  </label>
+                  <select
+                    id="selected-interior-joinery-type"
+                    value={getInteriorJoinerySelectValue(selectedInteriorOwner.override)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const patch: Partial<InteriorJointOverride> =
+                        val === 'DEFAULT'
+                          ? { visibility: undefined, method: undefined }
+                          : val === 'kolik'
+                            ? { visibility: undefined, method: 'kolik' }
+                            : {
+                                visibility: val as JointVisibility,
+                                method: val === 'Skrytá' ? 'konfirmat' : 'excentr-kolik',
+                              };
+                      updateInteriorOverride(selectedInteriorOwner.override, patch, (nextOv) => {
+                        onChange({
+                          ...cabinet,
+                          interior: updateDividerJointOverride(
+                            interiorRoot,
+                            selectedInteriorOwner.splitId,
+                            selectedInteriorOwner.dividerIndex,
+                            nextOv,
+                          ),
+                        });
+                      });
+                    }}
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    <option value="DEFAULT">Výchozí ({defaultCabinetMethodLabel})</option>
+                    <option value="Viditelná">Excentr + kolík</option>
+                    <option value="Skrytá">Konfirmát + kolík</option>
+                    <option value="kolik">Pouze kolíky 8×35</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    className="block font-medium text-slate-700"
+                    htmlFor="selected-interior-dowel-mode"
+                  >
+                    Režim kolíků
+                  </label>
+                  <select
+                    id="selected-interior-dowel-mode"
+                    value={selectedInteriorOwner.override?.dowelMode ?? 'DEFAULT'}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      updateInteriorOverride(
+                        selectedInteriorOwner.override,
+                        { dowelMode: val === 'DEFAULT' ? undefined : (val as DowelMode) },
+                        (nextOv) => {
+                          onChange({
+                            ...cabinet,
+                            interior: updateDividerJointOverride(
+                              interiorRoot,
+                              selectedInteriorOwner.splitId,
+                              selectedInteriorOwner.dividerIndex,
+                              nextOv,
+                            ),
+                          });
+                        },
+                      );
+                    }}
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    <option value="DEFAULT">Výchozí skříňky</option>
+                    <option value="kolik-separate">Kolíky zvlášť</option>
+                    <option value="kolik-installed">Kolíky nalisované</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    className="block font-medium text-slate-700"
+                    htmlFor="selected-interior-cam-face"
+                  >
+                    Plocha pro matici excentru
+                  </label>
+                  <select
+                    id="selected-interior-cam-face"
+                    value={selectedInteriorOwner.override?.camHousingFace ?? 'DEFAULT'}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      updateInteriorOverride(
+                        selectedInteriorOwner.override,
+                        {
+                          camHousingFace:
+                            val === 'DEFAULT' ? undefined : (val as 'auto' | CncFace),
+                        },
+                        (nextOv) => {
+                          onChange({
+                            ...cabinet,
+                            interior: updateDividerJointOverride(
+                              interiorRoot,
+                              selectedInteriorOwner.splitId,
+                              selectedInteriorOwner.dividerIndex,
+                              nextOv,
+                            ),
+                          });
+                        },
+                      );
+                    }}
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    <option value="DEFAULT">Výchozí skříňky</option>
+                    <option value="auto">Automaticky</option>
+                    <option value="Horní">Vždy Horní</option>
+                    <option value="Spodní">Vždy Spodní</option>
+                  </select>
+                </div>
+              </div>
+              <p className="mt-1 text-[10px] text-slate-600">
+                U sdílených příček modul automaticky vynutí excentr a posune protilehlé spoje.
+              </p>
+            </div>
+          )}
+
+          {/* Interior shelf (Pevná police / Přestavitelná police) controls */}
+          {selectedInteriorOwner?.kind === 'shelf' && (
+            <div className="mt-2.5 space-y-2 border-t border-emerald-200/80 pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-800">
+                  {selectedInteriorOwner.shelf.kind === 'fixed'
+                    ? 'Nastavení pevné police'
+                    : 'Nastavení přestavitelné police'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange({
+                      ...cabinet,
+                      interior: removeShelfFromZone(
+                        interiorRoot,
+                        selectedInteriorOwner.zoneId,
+                        selectedInteriorOwner.shelf.id,
+                      ),
+                    });
+                    onClearSelectedPanel?.();
+                  }}
+                  className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700 hover:bg-rose-100"
+                >
+                  Smazat polici
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div
+                  className={
+                    selectedInteriorOwner.shelf.positionMode === 'auto-even'
+                      ? 'col-span-2'
+                      : undefined
+                  }
+                >
+                  <label
+                    className="block font-medium text-slate-700"
+                    htmlFor="selected-shelf-pos-mode"
+                  >
+                    Umístění police
+                  </label>
+                  <select
+                    id="selected-shelf-pos-mode"
+                    value={selectedInteriorOwner.shelf.positionMode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as ShelfPositionMode;
+                      const patch: Partial<ZoneShelfItem> = { positionMode: nextMode };
+                      if (
+                        nextMode === 'from-bottom-mm' &&
+                        selectedInteriorOwner.shelf.positionMm === undefined
+                      ) {
+                        patch.positionMm = Math.max(
+                          32,
+                          Math.round((selectedShelfZoneCalc?.clearHeightMm ?? 400) / 2),
+                        );
+                      }
+                      if (
+                        nextMode === 'ratio' &&
+                        selectedInteriorOwner.shelf.ratio === undefined
+                      ) {
+                        patch.ratio = 0.5;
+                      }
+                      onChange({
+                        ...cabinet,
+                        interior: updateShelfInZone(
+                          interiorRoot,
+                          selectedInteriorOwner.zoneId,
+                          selectedInteriorOwner.shelf.id,
+                          patch,
+                        ),
+                      });
+                    }}
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    <option value="auto-even">Rovnoměrně v zóně</option>
+                    <option value="from-bottom-mm">Odspodu zóny (mm)</option>
+                    <option value="ratio">Poměr výšky (0–1)</option>
+                  </select>
+                </div>
+
+                {selectedInteriorOwner.shelf.positionMode === 'from-bottom-mm' && (
+                  <div>
+                    <label
+                      className="block font-medium text-slate-700"
+                      htmlFor="selected-shelf-pos-mm"
+                    >
+                      Výška odspodu (mm)
+                    </label>
+                    <input
+                      id="selected-shelf-pos-mm"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={selectedInteriorOwner.shelf.positionMm ?? 200}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (!Number.isFinite(v) || v < 0) return;
+                        onChange({
+                          ...cabinet,
+                          interior: updateShelfInZone(
+                            interiorRoot,
+                            selectedInteriorOwner.zoneId,
+                            selectedInteriorOwner.shelf.id,
+                            { positionMm: Math.round(v) },
+                          ),
+                        });
+                      }}
+                      className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
+                    />
+                  </div>
+                )}
+
+                {selectedInteriorOwner.shelf.positionMode === 'ratio' && (
+                  <div>
+                    <label
+                      className="block font-medium text-slate-700"
+                      htmlFor="selected-shelf-pos-ratio"
+                    >
+                      Poměr výšky
+                    </label>
+                    <input
+                      id="selected-shelf-pos-ratio"
+                      type="number"
+                      min={0.05}
+                      max={0.95}
+                      step={0.05}
+                      value={selectedInteriorOwner.shelf.ratio ?? 0.5}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (!Number.isFinite(v)) return;
+                        onChange({
+                          ...cabinet,
+                          interior: updateShelfInZone(
+                            interiorRoot,
+                            selectedInteriorOwner.zoneId,
+                            selectedInteriorOwner.shelf.id,
+                            { ratio: Math.max(0.05, Math.min(0.95, v)) },
+                          ),
+                        });
+                      }}
+                      className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
+                    />
+                  </div>
+                )}
+
+                {selectedInteriorOwner.shelf.kind === 'fixed' ? (
+                  <>
+                    <div className="col-span-2">
+                      <label
+                        className="block font-medium text-slate-700"
+                        htmlFor="selected-interior-joinery-type"
+                      >
+                        Typ spojení police
+                      </label>
+                      <select
+                        id="selected-interior-joinery-type"
+                        value={getInteriorJoinerySelectValue(
+                          selectedInteriorOwner.shelf.jointOverride,
+                        )}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const patch: Partial<InteriorJointOverride> =
+                            val === 'DEFAULT'
+                              ? { visibility: undefined, method: undefined }
+                              : val === 'kolik'
+                                ? { visibility: undefined, method: 'kolik' }
+                                : {
+                                    visibility: val as JointVisibility,
+                                    method: val === 'Skrytá' ? 'konfirmat' : 'excentr-kolik',
+                                  };
+                          updateInteriorOverride(
+                            selectedInteriorOwner.shelf.jointOverride,
+                            patch,
+                            (nextOv) => {
+                              onChange({
+                                ...cabinet,
+                                interior: updateShelfInZone(
+                                  interiorRoot,
+                                  selectedInteriorOwner.zoneId,
+                                  selectedInteriorOwner.shelf.id,
+                                  { jointOverride: nextOv },
+                                ),
+                              });
+                            },
+                          );
+                        }}
+                        className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                      >
+                        <option value="DEFAULT">Výchozí ({defaultCabinetMethodLabel})</option>
+                        <option value="Viditelná">Excentr + kolík</option>
+                        <option value="Skrytá">Konfirmát + kolík</option>
+                        <option value="kolik">Pouze kolíky 8×35</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        className="block font-medium text-slate-700"
+                        htmlFor="selected-interior-dowel-mode"
+                      >
+                        Režim kolíků
+                      </label>
+                      <select
+                        id="selected-interior-dowel-mode"
+                        value={selectedInteriorOwner.shelf.jointOverride?.dowelMode ?? 'DEFAULT'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateInteriorOverride(
+                            selectedInteriorOwner.shelf.jointOverride,
+                            { dowelMode: val === 'DEFAULT' ? undefined : (val as DowelMode) },
+                            (nextOv) => {
+                              onChange({
+                                ...cabinet,
+                                interior: updateShelfInZone(
+                                  interiorRoot,
+                                  selectedInteriorOwner.zoneId,
+                                  selectedInteriorOwner.shelf.id,
+                                  { jointOverride: nextOv },
+                                ),
+                              });
+                            },
+                          );
+                        }}
+                        className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                      >
+                        <option value="DEFAULT">Výchozí skříňky</option>
+                        <option value="kolik-separate">Kolíky zvlášť</option>
+                        <option value="kolik-installed">Kolíky nalisované</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        className="block font-medium text-slate-700"
+                        htmlFor="selected-interior-cam-face"
+                      >
+                        Plocha pro matici excentru
+                      </label>
+                      <select
+                        id="selected-interior-cam-face"
+                        value={
+                          selectedInteriorOwner.shelf.jointOverride?.camHousingFace ?? 'DEFAULT'
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateInteriorOverride(
+                            selectedInteriorOwner.shelf.jointOverride,
+                            {
+                              camHousingFace:
+                                val === 'DEFAULT' ? undefined : (val as 'auto' | CncFace),
+                            },
+                            (nextOv) => {
+                              onChange({
+                                ...cabinet,
+                                interior: updateShelfInZone(
+                                  interiorRoot,
+                                  selectedInteriorOwner.zoneId,
+                                  selectedInteriorOwner.shelf.id,
+                                  { jointOverride: nextOv },
+                                ),
+                              });
+                            },
+                          );
+                        }}
+                        className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                      >
+                        <option value="DEFAULT">Výchozí skříňky</option>
+                        <option value="auto">Automaticky (Spodní)</option>
+                        <option value="Horní">Vždy Horní</option>
+                        <option value="Spodní">Vždy Spodní</option>
+                      </select>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label
+                        className="block font-medium text-slate-700"
+                        htmlFor="selected-shelf-setback"
+                      >
+                        Odsazení zepředu (mm)
+                      </label>
+                      <input
+                        id="selected-shelf-setback"
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={selectedInteriorOwner.shelf.setbackFrontMm ?? 2}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (!Number.isFinite(v) || v < 0) return;
+                          onChange({
+                            ...cabinet,
+                            interior: updateShelfInZone(
+                              interiorRoot,
+                              selectedInteriorOwner.zoneId,
+                              selectedInteriorOwner.shelf.id,
+                              { setbackFrontMm: v },
+                            ),
+                          });
+                        }}
+                        className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        className="block font-medium text-slate-700"
+                        htmlFor="selected-shelf-clearance"
+                      >
+                        Boční vůle / strana (mm)
+                      </label>
+                      <input
+                        id="selected-shelf-clearance"
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={selectedInteriorOwner.shelf.sideClearanceMm ?? 1}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (!Number.isFinite(v) || v < 0) return;
+                          onChange({
+                            ...cabinet,
+                            interior: updateShelfInZone(
+                              interiorRoot,
+                              selectedInteriorOwner.zoneId,
+                              selectedInteriorOwner.shelf.id,
+                              { sideClearanceMm: v },
+                            ),
+                          });
+                        }}
+                        className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
+                      />
+                    </div>
+
+                    <div className="col-span-2">
+                      <label
+                        className="block font-medium text-slate-700"
+                        htmlFor="selected-shelf-pin-code"
+                      >
+                        Typ podpěrky police
+                      </label>
+                      <select
+                        id="selected-shelf-pin-code"
+                        value={
+                          selectedInteriorOwner.shelf.shelfPinCode ??
+                          resolvedProfile.shelfPinCode
+                        }
+                        onChange={(e) =>
+                          onChange({
+                            ...cabinet,
+                            interior: updateShelfInZone(
+                              interiorRoot,
+                              selectedInteriorOwner.zoneId,
+                              selectedInteriorOwner.shelf.id,
+                              { shelfPinCode: e.target.value },
+                            ),
+                          })
+                        }
+                        className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                      >
+                        {shelfPinOptions.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.code} — {opt.name} ({opt.priceExclVat} Kč)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {selectedShelfZoneNode && (
+                      <div className="col-span-2 space-y-1.5 rounded border border-emerald-200 bg-white/90 p-2">
+                        <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={selectedShelfZoneNode.system32?.enabled !== false}
+                            onChange={(e) =>
+                              onChange({
+                                ...cabinet,
+                                interior: updateZoneSystem32(
+                                  interiorRoot,
+                                  selectedInteriorOwner.zoneId,
+                                  { enabled: e.target.checked },
+                                ),
+                              })
+                            }
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-700"
+                          />
+                          Systém 32 v zóně police
+                        </label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div className="col-span-2">
+                            <label
+                              className="block text-[10px] text-slate-600"
+                              htmlFor="selected-shelf-sys32-range"
+                            >
+                              Rozsah děr
+                            </label>
+                            <select
+                              id="selected-shelf-sys32-range"
+                              value={getSystem32RangePresetValue(selectedShelfZoneNode.system32)}
+                              onChange={(e) =>
+                                onChange({
+                                  ...cabinet,
+                                  interior: updateZoneSystem32(
+                                    interiorRoot,
+                                    selectedInteriorOwner.zoneId,
+                                    patchFromSystem32RangePreset(
+                                      e.target.value,
+                                      selectedShelfZoneNode.system32?.aroundShelfCount,
+                                    ),
+                                  ),
+                                })
+                              }
+                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px]"
+                            >
+                              {SYSTEM32_RANGE_PRESETS.map((preset) => (
+                                <option key={preset.value} value={preset.value}>
+                                  {preset.label}
+                                </option>
+                              ))}
+                              <option value="around-custom">Vlastní počet nad/pod (±N)</option>
+                            </select>
+                          </div>
+
+                          {getSystem32RangePresetValue(selectedShelfZoneNode.system32) ===
+                            'around-custom' && (
+                            <div className="col-span-2">
+                              <label
+                                className="block text-[10px] text-slate-600"
+                                htmlFor="selected-shelf-sys32-around-count"
+                              >
+                                Děr nad a pod policí (±)
+                              </label>
+                              <input
+                                id="selected-shelf-sys32-around-count"
+                                type="number"
+                                min={0}
+                                max={20}
+                                step={1}
+                                value={selectedShelfZoneNode.system32?.aroundShelfCount ?? 4}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  if (!Number.isFinite(v) || v < 0) return;
+                                  onChange({
+                                    ...cabinet,
+                                    interior: updateZoneSystem32(
+                                      interiorRoot,
+                                      selectedInteriorOwner.zoneId,
+                                      {
+                                        rangeMode: 'around-shelf',
+                                        aroundShelfCount: Math.round(v),
+                                      },
+                                    ),
+                                  });
+                                }}
+                                className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] tabular-nums"
+                              />
+                            </div>
+                          )}
+
+                          <div className="col-span-2">
+                            <label
+                              className="block text-[10px] text-slate-600"
+                              htmlFor="selected-shelf-sys32-shared"
+                            >
+                              Sdílená příčka
+                            </label>
+                            <select
+                              id="selected-shelf-sys32-shared"
+                              value={
+                                selectedShelfZoneNode.system32?.sharedDividerPinMode ??
+                                'DEFAULT'
+                              }
+                              onChange={(e) =>
+                                onChange({
+                                  ...cabinet,
+                                  interior: updateZoneSystem32(
+                                    interiorRoot,
+                                    selectedInteriorOwner.zoneId,
+                                    {
+                                      sharedDividerPinMode:
+                                        e.target.value === 'DEFAULT'
+                                          ? undefined
+                                          : (e.target.value as SharedDividerPinMode),
+                                    },
+                                  ),
+                                })
+                              }
+                              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px]"
+                            >
+                              <option value="DEFAULT">Výchozí profilu</option>
+                              <option value="shallow-8mm">Mělké (8 mm)</option>
+                              <option value="through">Průchozí Ø5</option>
+                              <option value="stagger-z">Posun Z (+32)</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Per-part CNC joinery settings */}
           {selectedPanelJoints.length > 0 && (
             <div className="mt-2.5 border-t border-emerald-200/80 pt-2">
@@ -569,24 +1405,25 @@ export function CarcassConfigForm({
                 Obnovit výchozí
               </button>
             </div>
-            <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            <div className="mt-1.5 grid grid-cols-2 items-end gap-1.5 sm:grid-cols-4">
               {(
                 [
-                  { field: 'hrana1Mm', label: 'Hrana 1' },
-                  { field: 'hrana2Mm', label: 'Hrana 2' },
-                  { field: 'hrana3Mm', label: 'Hrana 3' },
-                  { field: 'hrana4Mm', label: 'Hrana 4' },
+                  { field: 'hrana1Mm', label: 'Hrana 1', short: 'H1' },
+                  { field: 'hrana2Mm', label: 'Hrana 2', short: 'H2' },
+                  { field: 'hrana3Mm', label: 'Hrana 3', short: 'H3' },
+                  { field: 'hrana4Mm', label: 'Hrana 4', short: 'H4' },
                 ] as const
-              ).map(({ field, label }) => {
+              ).map(({ field, label, short }) => {
                 const overrideVal = cabinet.panelEdgeOverrides?.[selectedEntry.key]?.[field];
                 const effectiveVal = selectedEntry.panel.edges[field];
                 return (
                   <div key={field}>
                     <label
-                      className="block text-[10px] text-slate-600"
+                      className="block whitespace-nowrap text-[10px] text-slate-600"
                       htmlFor={`selected-panel-${field}`}
+                      title={`${label} (${effectiveVal} mm)`}
                     >
-                      {label} ({effectiveVal} mm)
+                      {short} ({effectiveVal} mm)
                     </label>
                     <select
                       id={`selected-panel-${field}`}
@@ -594,9 +1431,9 @@ export function CarcassConfigForm({
                       onChange={(e) =>
                         handlePanelEdgeOverrideChange(selectedEntry.key, field, e.target.value)
                       }
-                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px]"
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1 py-1 text-[11px] tabular-nums"
                     >
-                      <option value="DEFAULT">Auto ({effectiveVal})</option>
+                      <option value="DEFAULT">Auto</option>
                       {EDGE_OPTIONS.map((v) => (
                         <option key={v} value={String(v)}>
                           {v === 0 ? '0 mm' : `${v} mm`}
@@ -656,6 +1493,18 @@ export function CarcassConfigForm({
             )}
           </div>
         </section>
+      ) : activeTab === 'interior' ? (
+      <InteriorLayoutEditor
+        cabinet={cabinet}
+        zones={zones}
+        carcassThicknessMm={carcassMaterial.thicknessMm}
+        hardwareProfile={resolvedProfile}
+        hardwareCatalog={resolvedHardwareCatalog}
+        selectedZoneId={effectiveSelectedZoneId}
+        onSelectZone={handleSelectZone}
+        onSelectPanel={onSelectPanel}
+        onChangeInterior={(nextInterior) => onChange({ ...cabinet, interior: nextInterior })}
+      />
       ) : (
       <>
       {/* 1. Rozměry a množství */}
@@ -1530,6 +2379,7 @@ export function CarcassConfigForm({
       </section>
       </>
       )}
+      </div>
     </div>
   );
 }

@@ -2,15 +2,33 @@ import {
   createDefaultBackParams,
   createDefaultJoineryConfig,
   createDefaultPlinthConfig,
+  DEFAULT_HARDWARE_CODES,
   DEFAULT_HARDWARE_PROFILES,
   getHardwareProfileById,
 } from '../data/hardwareProfiles';
-import { getDefaultMaterialsCatalog } from '../engine';
+import { createEmptyInteriorZone, getDefaultMaterialsCatalog } from '../engine';
 import type {
   CabinetConfig,
+  CncFace,
+  DowelMode,
+  HardwareItem,
   HardwareProfile,
+  InteriorJointOverride,
+  JoineryMethod,
+  JointVisibility,
+  LayoutNode,
+  LayoutSplitHorizontalNode,
+  LayoutSplitVerticalNode,
+  LayoutZoneNode,
   MaterialItem,
+  PanelGrainOrientation,
   Project,
+  SharedDividerPinMode,
+  ShelfPositionMode,
+  SplitSizingMode,
+  System32Config,
+  System32RangeMode,
+  ZoneShelfItem,
 } from '../types/cabinet';
 
 export const WORKSPACE_STORAGE_KEY = 'cabinet-configurator:workspace:v2';
@@ -535,6 +553,404 @@ export function mergeHardwareProfiles(customProfiles?: HardwareProfile[]): Hardw
   return Array.from(byId.values());
 }
 
+function isValidGrainOrientation(value: unknown): value is PanelGrainOrientation {
+  return value === 'svisle' || value === 'vodorovne' || value === 'libovolne';
+}
+
+function isValidSharedDividerPinMode(value: unknown): value is SharedDividerPinMode {
+  return value === 'shallow-8mm' || value === 'through' || value === 'stagger-z';
+}
+
+function isValidSystem32RangeMode(value: unknown): value is System32RangeMode {
+  return value === 'around-shelf' || value === 'full-zone';
+}
+
+function isValidSplitSizingMode(value: unknown): value is SplitSizingMode {
+  return value === 'ratio' || value === 'fixed-mm';
+}
+
+function isValidShelfPositionMode(value: unknown): value is ShelfPositionMode {
+  return value === 'auto-even' || value === 'from-bottom-mm' || value === 'ratio';
+}
+
+function isValidJointVisibility(value: unknown): value is JointVisibility {
+  return value === 'Skrytá' || value === 'Viditelná';
+}
+
+function isValidJoineryMethod(value: unknown): value is JoineryMethod {
+  return value === 'excentr-kolik' || value === 'kolik' || value === 'konfirmat';
+}
+
+function isValidDowelMode(value: unknown): value is DowelMode {
+  return value === 'kolik-installed' || value === 'kolik-separate';
+}
+
+function isValidCamHousingFace(value: unknown): value is 'auto' | CncFace {
+  return value === 'auto' || value === 'Horní' || value === 'Spodní';
+}
+
+function normalizePanelKeyGrainOverrides(
+  raw: unknown,
+): Partial<Record<string, PanelGrainOrientation>> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Partial<Record<string, PanelGrainOrientation>> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (key && isValidGrainOrientation(val)) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function normalizeJointOverride(raw: unknown): InteriorJointOverride | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rec = raw as Record<string, unknown>;
+  const out: InteriorJointOverride = {};
+  if (isValidJointVisibility(rec.visibility)) out.visibility = rec.visibility;
+  if (isValidJoineryMethod(rec.method)) out.method = rec.method;
+  if (isValidDowelMode(rec.dowelMode)) out.dowelMode = rec.dowelMode;
+  if (isValidCamHousingFace(rec.camHousingFace)) out.camHousingFace = rec.camHousingFace;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function normalizeSystem32Config(raw: unknown): System32Config | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rec = raw as Record<string, unknown>;
+  const out: System32Config = {};
+  if (typeof rec.enabled === 'boolean') out.enabled = rec.enabled;
+  if (typeof rec.pitchMm === 'number' && Number.isFinite(rec.pitchMm) && rec.pitchMm > 0) {
+    out.pitchMm = rec.pitchMm;
+  }
+  if (
+    typeof rec.frontOffsetMm === 'number' &&
+    Number.isFinite(rec.frontOffsetMm) &&
+    rec.frontOffsetMm >= 0
+  ) {
+    out.frontOffsetMm = rec.frontOffsetMm;
+  }
+  if (
+    typeof rec.rearOffsetMm === 'number' &&
+    Number.isFinite(rec.rearOffsetMm) &&
+    rec.rearOffsetMm >= 0
+  ) {
+    out.rearOffsetMm = rec.rearOffsetMm;
+  }
+  if (
+    typeof rec.holeDiameterMm === 'number' &&
+    Number.isFinite(rec.holeDiameterMm) &&
+    rec.holeDiameterMm > 0
+  ) {
+    out.holeDiameterMm = rec.holeDiameterMm;
+  }
+  if (
+    typeof rec.holeDepthMm === 'number' &&
+    Number.isFinite(rec.holeDepthMm) &&
+    rec.holeDepthMm > 0
+  ) {
+    out.holeDepthMm = rec.holeDepthMm;
+  }
+  if (isValidSystem32RangeMode(rec.rangeMode)) out.rangeMode = rec.rangeMode;
+  if (
+    typeof rec.aroundShelfCount === 'number' &&
+    Number.isFinite(rec.aroundShelfCount) &&
+    rec.aroundShelfCount >= 0
+  ) {
+    out.aroundShelfCount = Math.round(rec.aroundShelfCount);
+  }
+  if (isValidSharedDividerPinMode(rec.sharedDividerPinMode)) {
+    out.sharedDividerPinMode = rec.sharedDividerPinMode;
+  }
+  if (
+    typeof rec.edgeClearanceMm === 'number' &&
+    Number.isFinite(rec.edgeClearanceMm) &&
+    rec.edgeClearanceMm >= 0
+  ) {
+    out.edgeClearanceMm = rec.edgeClearanceMm;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function normalizeZoneShelfItem(
+  raw: unknown,
+  idx: number,
+  zoneId: string,
+): ZoneShelfItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const kind = rec.kind === 'fixed' || rec.kind === 'adjustable' ? rec.kind : null;
+  if (!kind) return null;
+
+  const id =
+    typeof rec.id === 'string' && rec.id.trim().length > 0
+      ? rec.id
+      : `${zoneId}-shelf-${idx + 1}`;
+  const positionMode: ShelfPositionMode = isValidShelfPositionMode(rec.positionMode)
+    ? rec.positionMode
+    : 'auto-even';
+
+  const shelf: ZoneShelfItem = {
+    id,
+    kind,
+    positionMode,
+  };
+
+  if (typeof rec.positionMm === 'number' && Number.isFinite(rec.positionMm) && rec.positionMm >= 0) {
+    shelf.positionMm = rec.positionMm;
+  }
+  if (typeof rec.ratio === 'number' && Number.isFinite(rec.ratio)) {
+    shelf.ratio = Math.max(0.05, Math.min(0.95, rec.ratio));
+  }
+  if (
+    typeof rec.sideClearanceMm === 'number' &&
+    Number.isFinite(rec.sideClearanceMm) &&
+    rec.sideClearanceMm >= 0
+  ) {
+    shelf.sideClearanceMm = rec.sideClearanceMm;
+  }
+  if (
+    typeof rec.setbackFrontMm === 'number' &&
+    Number.isFinite(rec.setbackFrontMm) &&
+    rec.setbackFrontMm >= 0
+  ) {
+    shelf.setbackFrontMm = rec.setbackFrontMm;
+  }
+  if (typeof rec.shelfPinCode === 'string' && rec.shelfPinCode.trim().length > 0) {
+    shelf.shelfPinCode = rec.shelfPinCode;
+  }
+  const jointOverride = normalizeJointOverride(rec.jointOverride);
+  if (jointOverride) shelf.jointOverride = jointOverride;
+  if (typeof rec.label === 'string' && rec.label.trim().length > 0) {
+    shelf.label = rec.label;
+  }
+
+  return shelf;
+}
+
+function normalizeLayoutNode(raw: unknown, fallbackId = 'zone-root'): LayoutNode {
+  if (!raw || typeof raw !== 'object') {
+    return createEmptyInteriorZone(fallbackId);
+  }
+  const rec = raw as Record<string, unknown>;
+  const id = typeof rec.id === 'string' && rec.id.trim().length > 0 ? rec.id : fallbackId;
+  const label = typeof rec.label === 'string' && rec.label.trim().length > 0 ? rec.label : undefined;
+
+  if (rec.kind === 'split-vertical' || rec.kind === 'split-horizontal') {
+    const rawChildren = Array.isArray(rec.children) ? rec.children : [];
+    const children = rawChildren.map((child, idx) =>
+      normalizeLayoutNode(child, `${id}-z${idx + 1}`),
+    );
+    if (children.length === 0) {
+      return createEmptyInteriorZone(id, label);
+    }
+    if (children.length === 1) {
+      return children[0];
+    }
+
+    const sizingMode: SplitSizingMode = isValidSplitSizingMode(rec.sizingMode)
+      ? rec.sizingMode
+      : 'ratio';
+    const rawSizes = Array.isArray(rec.sizes) ? rec.sizes : [];
+    const fallbackSize = sizingMode === 'ratio' ? 1 : 200;
+    const sizes = children.map((_, idx) => {
+      const val = rawSizes[idx];
+      return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : fallbackSize;
+    });
+
+    const dividerJointOverrides: Record<number, InteriorJointOverride> = {};
+    if (rec.dividerJointOverrides && typeof rec.dividerJointOverrides === 'object') {
+      for (const [k, v] of Object.entries(rec.dividerJointOverrides as Record<string, unknown>)) {
+        const idxNum = Number(k);
+        if (Number.isInteger(idxNum) && idxNum >= 0) {
+          const ov = normalizeJointOverride(v);
+          if (ov) dividerJointOverrides[idxNum] = ov;
+        }
+      }
+    }
+
+    const baseSplit = {
+      id,
+      sizingMode,
+      sizes,
+      children,
+      ...(Object.keys(dividerJointOverrides).length > 0 ? { dividerJointOverrides } : {}),
+      ...(label ? { label } : {}),
+    };
+
+    if (rec.kind === 'split-vertical') {
+      const split: LayoutSplitVerticalNode = { ...baseSplit, kind: 'split-vertical' };
+      return split;
+    }
+    const split: LayoutSplitHorizontalNode = { ...baseSplit, kind: 'split-horizontal' };
+    return split;
+  }
+
+  const rawShelves = Array.isArray(rec.shelves) ? rec.shelves : [];
+  const shelves = rawShelves
+    .map((item, idx) => normalizeZoneShelfItem(item, idx, id))
+    .filter((item): item is ZoneShelfItem => item !== null);
+  const system32 = normalizeSystem32Config(rec.system32);
+
+  const zone: LayoutZoneNode = {
+    id,
+    kind: 'zone',
+    shelves,
+    ...(system32 ? { system32 } : {}),
+    ...(label ? { label } : {}),
+  };
+  return zone;
+}
+
+export type ResolvedInteriorPanelOwner =
+  | {
+      kind: 'divider';
+      splitId: string;
+      splitKind: 'split-vertical' | 'split-horizontal';
+      dividerIndex: number;
+      panelKey: string;
+      override?: InteriorJointOverride;
+    }
+  | {
+      kind: 'shelf';
+      zoneId: string;
+      shelf: ZoneShelfItem;
+      panelKey: string;
+    };
+
+export function collectInteriorPanelKeyMap(
+  root: LayoutNode | undefined,
+): Map<string, ResolvedInteriorPanelOwner> {
+  const map = new Map<string, ResolvedInteriorPanelOwner>();
+  if (!root) return map;
+
+  let verticalDividerCounter = 0;
+  let horizontalDividerCounter = 0;
+  let fixedShelfCounter = 0;
+  let adjustableShelfCounter = 0;
+
+  const walk = (node: LayoutNode): void => {
+    if (node.kind === 'split-vertical') {
+      for (let i = 0; i < node.children.length - 1; i += 1) {
+        verticalDividerCounter += 1;
+        const panelKey = `pricka-${verticalDividerCounter}`;
+        map.set(panelKey, {
+          kind: 'divider',
+          splitId: node.id,
+          splitKind: 'split-vertical',
+          dividerIndex: i,
+          panelKey,
+          override: node.dividerJointOverrides?.[i],
+        });
+      }
+      for (const child of node.children) {
+        walk(child);
+      }
+      return;
+    }
+
+    if (node.kind === 'split-horizontal') {
+      for (let i = 0; i < node.children.length - 1; i += 1) {
+        horizontalDividerCounter += 1;
+        const panelKey = `pevna-prepazka-${horizontalDividerCounter}`;
+        map.set(panelKey, {
+          kind: 'divider',
+          splitId: node.id,
+          splitKind: 'split-horizontal',
+          dividerIndex: i,
+          panelKey,
+          override: node.dividerJointOverrides?.[i],
+        });
+      }
+      for (const child of node.children) {
+        walk(child);
+      }
+      return;
+    }
+
+    for (const shelf of node.shelves) {
+      if (shelf.kind === 'fixed') {
+        fixedShelfCounter += 1;
+        const panelKey = `pevna-police-${fixedShelfCounter}`;
+        map.set(panelKey, {
+          kind: 'shelf',
+          zoneId: node.id,
+          shelf,
+          panelKey,
+        });
+      } else {
+        adjustableShelfCounter += 1;
+        const panelKey = `prestavitelna-police-${adjustableShelfCounter}`;
+        map.set(panelKey, {
+          kind: 'shelf',
+          zoneId: node.id,
+          shelf,
+          panelKey,
+        });
+      }
+    }
+  };
+
+  walk(root);
+  return map;
+}
+
+export function resolveInteriorPanelOwner(
+  root: LayoutNode | undefined,
+  panelKey: string,
+): ResolvedInteriorPanelOwner | null {
+  return collectInteriorPanelKeyMap(root).get(panelKey) ?? null;
+}
+
+export function getShelfPinOptions(hardwareCatalog: HardwareItem[]): HardwareItem[] {
+  return hardwareCatalog.filter(
+    (h) =>
+      h.code === DEFAULT_HARDWARE_CODES.shelfPin ||
+      h.code === DEFAULT_HARDWARE_CODES.shelfPinLocking ||
+      h.name.toLowerCase().includes('podpěrka police'),
+  );
+}
+
+export const SYSTEM32_RANGE_PRESETS = [
+  { value: 'around-0', label: 'Pouze pro polici (bez dalších děr)' },
+  { value: 'around-1', label: '1 díra nad a pod policí (±1)' },
+  { value: 'around-2', label: '2 díry nad a pod policí (±2)' },
+  { value: 'around-3', label: '3 díry nad a pod policí (±3)' },
+  { value: 'full-zone', label: 'Systém 32 (po celé výšce zóny)' },
+] as const;
+
+export function getSystem32RangePresetValue(sys32?: System32Config): string {
+  if (sys32?.rangeMode === 'full-zone') return 'full-zone';
+  const count = sys32?.aroundShelfCount ?? 3;
+  if (count === 0 || count === 1 || count === 2 || count === 3) {
+    return `around-${count}`;
+  }
+  return 'around-custom';
+}
+
+export function patchFromSystem32RangePreset(
+  value: string,
+  currentAroundCount = 3,
+): Partial<System32Config> {
+  if (value === 'full-zone') {
+    return { rangeMode: 'full-zone' };
+  }
+  if (value === 'around-custom') {
+    const customCount = currentAroundCount >= 4 ? currentAroundCount : 4;
+    return { rangeMode: 'around-shelf', aroundShelfCount: customCount };
+  }
+  const match = /^around-(\d+)$/.exec(value);
+  if (match) {
+    return {
+      rangeMode: 'around-shelf',
+      aroundShelfCount: Number(match[1]),
+    };
+  }
+  return { rangeMode: 'around-shelf' };
+}
+
+export function cloneLayoutNode(node: LayoutNode): LayoutNode {
+  return normalizeLayoutNode(node, node.id);
+}
+
 export function createDefaultCabinet(
   index = 1,
   profileId = DEFAULT_HARDWARE_PROFILES[0].id,
@@ -584,6 +1000,7 @@ export function createDefaultCabinet(
     joinery,
     grainOrientation: 'svisle',
     panelGrainOverrides: {},
+    panelKeyGrainOverrides: {},
     defaultEdgeBanding: {
       frontMm: 2,
       backMm: 0.45,
@@ -598,6 +1015,7 @@ export function createDefaultCabinet(
       setbackFrontMm: 20,
       shelfPinCode: 'M0100121',
     },
+    interior: createEmptyInteriorZone(),
     doors: {
       enabled: false,
       mountType: 'naložená',
@@ -652,6 +1070,9 @@ export function duplicateCabinet(cabinet: CabinetConfig): CabinetConfig {
         : undefined,
     },
     panelGrainOverrides: { ...cabinet.panelGrainOverrides },
+    panelKeyGrainOverrides: cabinet.panelKeyGrainOverrides
+      ? { ...cabinet.panelKeyGrainOverrides }
+      : {},
     defaultEdgeBanding: { ...cabinet.defaultEdgeBanding },
     panelEdgeOverrides: cabinet.panelEdgeOverrides
       ? Object.fromEntries(
@@ -659,6 +1080,7 @@ export function duplicateCabinet(cabinet: CabinetConfig): CabinetConfig {
         )
       : {},
     shelves: { ...cabinet.shelves },
+    interior: cabinet.interior ? cloneLayoutNode(cabinet.interior) : createEmptyInteriorZone(),
     doors: { ...cabinet.doors },
     drawers: cabinet.drawers.map((d) => ({ ...d })),
   };
@@ -706,12 +1128,14 @@ function normalizeCabinet(raw: Partial<CabinetConfig>, index: number): CabinetCo
       back: { ...fallback.back, ...(raw.back ?? {}), materialId: backMaterialId },
       joinery: { ...fallback.joinery, ...(raw.joinery ?? {}) },
       panelGrainOverrides: { ...(raw.panelGrainOverrides ?? {}) },
+      panelKeyGrainOverrides: normalizePanelKeyGrainOverrides(raw.panelKeyGrainOverrides),
       defaultEdgeBanding: {
         ...fallback.defaultEdgeBanding,
         ...(raw.defaultEdgeBanding ?? {}),
       },
       panelEdgeOverrides: { ...(raw.panelEdgeOverrides ?? {}) },
       shelves: { ...fallback.shelves, ...(raw.shelves ?? {}) },
+      interior: normalizeLayoutNode(raw.interior),
       doors: { ...fallback.doors, ...(raw.doors ?? {}) },
       drawers: Array.isArray(raw.drawers) ? raw.drawers.map((d) => ({ ...d })) : [],
     },

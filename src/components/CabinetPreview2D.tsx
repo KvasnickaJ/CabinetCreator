@@ -9,6 +9,7 @@ import {
 import {
   type CabinetPlacement,
   type CabinetWorldBox,
+  collectInteriorPanelKeyMap,
   ensureCabinetPlacements,
   expandCabinetSetInstances,
   getCabinetWorldBox,
@@ -25,6 +26,8 @@ interface CabinetPreview2DProps {
   calculation: CabinetCalculationResult;
   selectedPanelId?: string;
   onSelectPanel?: (panelId: string) => void;
+  selectedZoneId?: string;
+  onSelectZone?: (zoneId: string) => void;
   viewMode?: PreviewViewMode;
   onViewModeChange?: (mode: PreviewViewMode) => void;
 }
@@ -43,7 +46,7 @@ interface RenderBoxItem {
   label: string;
   title: string;
   box: Box3D;
-  kind: 'carcass' | 'back' | 'plinth' | 'leg';
+  kind: 'carcass' | 'back' | 'plinth' | 'leg' | 'divider' | 'fixed-shelf' | 'adj-shelf';
   isSelected: boolean;
 }
 
@@ -81,8 +84,22 @@ interface BspNode {
   pos: BspNode | null;
 }
 
+function isAdjustableShelfPanel(panel: CalculatedPanel): boolean {
+  return panel.id.includes(':prestavitelna-police-');
+}
+
+function isFixedShelfPanel(panel: CalculatedPanel): boolean {
+  return panel.id.includes(':pevna-police-');
+}
+
+function isSystem32Op(op: CalculatedPanel['cncOperations'][number]): boolean {
+  return op.id.includes(':sys32-') || Boolean(op.note?.includes('Systém 32'));
+}
+
 function getPanelFill(panel: CalculatedPanel, isSelected: boolean): string {
   if (isSelected) return '#d1fae5';
+  if (isAdjustableShelfPanel(panel)) return '#e0f2fe';
+  if (panel.role === 'pricka' || isFixedShelfPanel(panel)) return '#e2e8f0';
   switch (panel.role) {
     case 'zada':
       return '#fef3c7';
@@ -96,6 +113,8 @@ function getPanelFill(panel: CalculatedPanel, isSelected: boolean): string {
 function getPanelStroke(panel: CalculatedPanel, isSelected: boolean): string {
   if (isSelected) return '#047857';
   if (panel.role === 'zada') return '#92400e';
+  if (isAdjustableShelfPanel(panel)) return '#0369a1';
+  if (panel.role === 'pricka') return '#334155';
   return '#0f172a';
 }
 
@@ -120,6 +139,12 @@ function getBoxBaseColor(kind: RenderBoxItem['kind'], isSelected: boolean): stri
       return '#cbd5e1';
     case 'leg':
       return '#64748b';
+    case 'divider':
+      return '#e2e8f0';
+    case 'fixed-shelf':
+      return '#e5e7eb';
+    case 'adj-shelf':
+      return '#e0f2fe';
     default:
       return '#f1f5f9';
   }
@@ -131,6 +156,10 @@ function getBoxStrokeColor(kind: RenderBoxItem['kind'], isSelected: boolean): st
     case 'back':
       return '#b45309';
     case 'leg':
+      return '#334155';
+    case 'adj-shelf':
+      return '#0369a1';
+    case 'divider':
       return '#334155';
     default:
       return '#475569';
@@ -624,20 +653,35 @@ function buildCabinetRenderBoxes(
   const resolvedInstanceId = options.instanceId ?? cabinet.id;
   const resolvedLabel = options.instanceLabel ?? cabinet.name;
 
-  const rawBoxes: RenderBoxItem[] = panels.map((panel) => ({
-    id: `${resolvedInstanceId}:${panel.id}`,
-    cabinetId: cabinet.id,
-    instanceId: resolvedInstanceId,
-    panelId: panel.id,
-    label: panel.name,
-    title: `${resolvedLabel} · ${panel.name}: ${panel.lengthMm} × ${panel.widthMm} × ${panel.thicknessMm} mm`,
-    box: transformBoxByPlacement(buildVisualBoxForPanel(panel, calculation), W, D, placement),
-    kind: panel.role === 'zada' ? 'back' : panel.role === 'sokl' ? 'plinth' : 'carcass',
-    isSelected:
-      options.isCabinetHighlighted !== undefined
-        ? options.isCabinetHighlighted && panel.role !== 'zada'
-        : panel.id === options.selectedPanelId,
-  }));
+  const rawBoxes: RenderBoxItem[] = panels.map((panel) => {
+    const kind: RenderBoxItem['kind'] =
+      panel.role === 'zada'
+        ? 'back'
+        : panel.role === 'sokl'
+          ? 'plinth'
+          : isAdjustableShelfPanel(panel)
+            ? 'adj-shelf'
+            : isFixedShelfPanel(panel)
+              ? 'fixed-shelf'
+              : panel.role === 'pricka'
+                ? 'divider'
+                : 'carcass';
+
+    return {
+      id: `${resolvedInstanceId}:${panel.id}`,
+      cabinetId: cabinet.id,
+      instanceId: resolvedInstanceId,
+      panelId: panel.id,
+      label: panel.name,
+      title: `${resolvedLabel} · ${panel.name}: ${panel.lengthMm} × ${panel.widthMm} × ${panel.thicknessMm} mm`,
+      box: transformBoxByPlacement(buildVisualBoxForPanel(panel, calculation), W, D, placement),
+      kind,
+      isSelected:
+        options.isCabinetHighlighted !== undefined
+          ? options.isCabinetHighlighted && panel.role !== 'zada'
+          : panel.id === options.selectedPanelId,
+    };
+  });
 
   if (cabinet.baseMode === 'nozky' && hPlinth > 0) {
     const legHalf = 14;
@@ -691,7 +735,7 @@ interface VisibleConnectionMarker3D {
   id: string;
   instanceId: string;
   panelId: string;
-  kind: 'excentr' | 'konfirmat';
+  kind: 'excentr' | 'konfirmat' | 'sys32';
   center: Vec3;
   axis: AxisName;
   c: number;
@@ -702,6 +746,124 @@ interface VisibleConnectionMarker3D {
   t2: Vec3;
   radiusMm: number;
   title: string;
+}
+
+interface ShelfPinMarker3D {
+  id: string;
+  instanceId: string;
+  wallPanelId: string;
+  code: string;
+  center: Vec3;
+  axis: AxisName;
+  c: number;
+  normalSign: 1 | -1;
+  u: number;
+  v: number;
+  t1: Vec3;
+  t2: Vec3;
+  inwardNormal: Vec3;
+  title: string;
+}
+
+function getShelfPinZPositions(
+  minZ: number,
+  maxZ: number,
+  frontOffsetMm = 50,
+  rearOffsetMm = 50,
+): [number, number] {
+  const safeRear = Math.min(maxZ - 12, Math.max(minZ + 12, minZ + rearOffsetMm));
+  const safeFront = Math.max(minZ + 12, Math.min(maxZ - 12, maxZ - frontOffsetMm));
+  return [safeRear, safeFront];
+}
+
+function buildCabinetShelfPinMarkers(
+  calculation: CabinetCalculationResult,
+  options: {
+    instanceId?: string;
+    placement?: CabinetPlacement;
+  } = {},
+): ShelfPinMarker3D[] {
+  const { cabinet, geometry, panels, zones, hardwareProfile } = calculation;
+  const W = Math.max(100, geometry.outerWidthMm);
+  const D = Math.max(100, geometry.outerDepthMm);
+  const placement = options.placement ?? { xMm: 0, yMm: 0, zMm: 0, rotationDeg: 0 };
+  const resolvedInstanceId = options.instanceId ?? cabinet.id;
+  const panelById = new Map(panels.map((p) => [p.id, p]));
+  const ownerMap = collectInteriorPanelKeyMap(cabinet.interior);
+  const markers: ShelfPinMarker3D[] = [];
+
+  for (const zone of zones) {
+    const leftWall = zone.leftWallPanelId ? panelById.get(zone.leftWallPanelId) : undefined;
+    const rightWall = zone.rightWallPanelId ? panelById.get(zone.rightWallPanelId) : undefined;
+    for (const shelfPanelId of zone.shelfPanelIds) {
+      const shelfPanel = panelById.get(shelfPanelId);
+      if (!shelfPanel || !isAdjustableShelfPanel(shelfPanel)) continue;
+      const key = shelfPanel.id.slice(cabinet.id.length + 1);
+      const owner = ownerMap.get(key);
+      const pinCode =
+        owner?.kind === 'shelf' && owner.shelf.shelfPinCode
+          ? owner.shelf.shelfPinCode
+          : hardwareProfile.shelfPinCode;
+      const [zRear, zFront] = getShelfPinZPositions(
+        shelfPanel.bounds3D.minZ,
+        shelfPanel.bounds3D.maxZ,
+        50,
+        50,
+      );
+      const yPin = shelfPanel.bounds3D.minY - 2.5;
+
+      const sides: Array<{
+        panel: CalculatedPanel | undefined;
+        xLocal: number;
+        normalLocal: Vec3;
+        sideTag: string;
+      }> = [
+        { panel: leftWall, xLocal: zone.bounds3D.minX, normalLocal: { x: 1, y: 0, z: 0 }, sideTag: 'L' },
+        { panel: rightWall, xLocal: zone.bounds3D.maxX, normalLocal: { x: -1, y: 0, z: 0 }, sideTag: 'R' },
+      ];
+
+      for (const side of sides) {
+        if (!side.panel) continue;
+        const worldNormal = transformDirByPlacement(side.normalLocal, placement);
+        let axis: AxisName = 'x';
+        if (Math.abs(worldNormal.y) > 0.9) axis = 'y';
+        else if (Math.abs(worldNormal.z) > 0.9) axis = 'z';
+        const normalSign: 1 | -1 = worldNormal[axis] >= 0 ? 1 : -1;
+        const t1: Vec3 = axis === 'x' ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+        const t2: Vec3 = axis === 'z' ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 };
+
+        for (const [zIdx, zPin] of [zRear, zFront].entries()) {
+          const worldCenter = transformPointByPlacement(
+            { x: side.xLocal, y: yPin, z: zPin },
+            W,
+            D,
+            placement,
+          );
+          const c = worldCenter[axis];
+          const u = axis === 'x' ? worldCenter.y : worldCenter.x;
+          const v = axis === 'z' ? worldCenter.y : worldCenter.z;
+          markers.push({
+            id: `${resolvedInstanceId}:pin:${shelfPanel.id}:${side.sideTag}:${zIdx}`,
+            instanceId: resolvedInstanceId,
+            wallPanelId: side.panel.id,
+            code: pinCode,
+            center: worldCenter,
+            axis,
+            c,
+            normalSign,
+            u,
+            v,
+            t1,
+            t2,
+            inwardNormal: worldNormal,
+            title: `Podpěrka police ${pinCode}${pinCode === 'M0100203' ? ' (se zajištěním)' : ''} (${shelfPanel.name})`,
+          });
+        }
+      }
+    }
+  }
+
+  return markers;
 }
 
 function transformPointByPlacement(
@@ -776,7 +938,12 @@ function buildCabinetConnectionMarkers(
     const az = panel.frame3D.axisZ;
 
     for (const op of panel.cncOperations) {
-      if (op.Typ !== 'Průchozí' && !(op.Typ === 'Neprůchozí' && (op.Ø ?? 0) >= 12)) {
+      const sys32 = isSystem32Op(op);
+      if (
+        !sys32 &&
+        op.Typ !== 'Průchozí' &&
+        !(op.Typ === 'Neprůchozí' && (op.Ø ?? 0) >= 12)
+      ) {
         continue;
       }
 
@@ -826,10 +993,18 @@ function buildCabinetConnectionMarkers(
         const t2: Vec3 =
           axis === 'z' ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 };
 
-        const kind: 'excentr' | 'konfirmat' =
-          op.Typ === 'Průchozí' ? 'konfirmat' : 'excentr';
-        const dia = op.Ø ?? (kind === 'excentr' ? 15 : 7);
-        const radiusMm = kind === 'konfirmat' ? Math.max(4.5, dia / 2) : dia / 2;
+        const kind: VisibleConnectionMarker3D['kind'] = sys32
+          ? 'sys32'
+          : op.Typ === 'Průchozí'
+            ? 'konfirmat'
+            : 'excentr';
+        const dia = op.Ø ?? (kind === 'excentr' ? 15 : kind === 'sys32' ? 5 : 7);
+        const radiusMm =
+          kind === 'konfirmat'
+            ? Math.max(4.5, dia / 2)
+            : kind === 'sys32'
+              ? Math.max(2.5, dia / 2)
+              : dia / 2;
 
         markers.push({
           id: `${resolvedInstanceId}:${op.id}:${surf.faceName}`,
@@ -846,9 +1021,11 @@ function buildCabinetConnectionMarkers(
           t2,
           radiusMm,
           title:
-            kind === 'excentr'
-              ? `Matice excentru Ø ${dia} mm (${panel.name} · ${surf.faceName})`
-              : `Konfirmát Ø ${dia} mm (${panel.name} · průchozí vrut)`,
+            kind === 'sys32'
+              ? `Systém 32 otvor Ø ${dia} mm (${panel.name} · ${surf.faceName}${op.Typ === 'Průchozí' ? ' · průchozí' : ` · hl. ${op['d / hl'] ?? 10} mm`})`
+              : kind === 'excentr'
+                ? `Matice excentru Ø ${dia} mm (${panel.name} · ${surf.faceName})`
+                : `Konfirmát Ø ${dia} mm (${panel.name} · průchozí vrut)`,
         });
       }
     }
@@ -949,6 +1126,21 @@ function renderVisibleConnectionsForQuad(
       );
     }
 
+    if (m.kind === 'sys32') {
+      return (
+        <g key={m.id} data-connection-kind="sys32">
+          <title>{m.title}</title>
+          <polygon
+            points={ptsStr}
+            fill="#475569"
+            fillOpacity={0.78}
+            stroke="#0f172a"
+            strokeWidth="0.6"
+          />
+        </g>
+      );
+    }
+
     const innerPts: ProjectedPoint[] = [];
     for (let i = 0; i < 6; i += 1) {
       const ang = (i / 6) * Math.PI * 2;
@@ -980,16 +1172,76 @@ function renderVisibleConnectionsForQuad(
   });
 }
 
+function renderShelfPinsForQuad(
+  q: BspQuad,
+  pins: ReadonlyArray<ShelfPinMarker3D>,
+  project: (pt: Vec3) => ProjectedPoint,
+  drawnIds: Set<string>,
+) {
+  if (!q.panelId) return null;
+  const matched = pins.filter(
+    (p) =>
+      !drawnIds.has(p.id) &&
+      p.wallPanelId === q.panelId &&
+      (q.instanceId === undefined || p.instanceId === q.instanceId) &&
+      p.axis === q.axis &&
+      p.normalSign === q.normalSign &&
+      Math.abs(p.c - q.c) < 1.2 &&
+      p.u >= q.u0 - 4 &&
+      p.u <= q.u1 + 4 &&
+      p.v >= q.v0 - 4 &&
+      p.v <= q.v1 + 4,
+  );
+  if (matched.length === 0) return null;
+
+  return matched.map((pin) => {
+    drawnIds.add(pin.id);
+    const tip = project({
+      x: pin.center.x + pin.inwardNormal.x * 7,
+      y: pin.center.y + pin.inwardNormal.y * 7,
+      z: pin.center.z + pin.inwardNormal.z * 7,
+    });
+    const base = project(pin.center);
+    const isLocking = pin.code === 'M0100203';
+    return (
+      <g key={pin.id} data-hardware-kind="shelf-pin" data-pin-code={pin.code}>
+        <title>{pin.title}</title>
+        <line
+          x1={base.sx.toFixed(1)}
+          y1={base.sy.toFixed(1)}
+          x2={tip.sx.toFixed(1)}
+          y2={tip.sy.toFixed(1)}
+          stroke={isLocking ? '#1d4ed8' : '#475569'}
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        />
+        <circle
+          cx={tip.sx.toFixed(1)}
+          cy={tip.sy.toFixed(1)}
+          r={isLocking ? 2.4 : 2.1}
+          fill={isLocking ? '#93c5fd' : '#e2e8f0'}
+          stroke={isLocking ? '#1d4ed8' : '#334155'}
+          strokeWidth="0.9"
+        />
+      </g>
+    );
+  });
+}
+
 interface Cabinet3DOrbitViewProps {
   calculation: CabinetCalculationResult;
   selectedPanelId?: string;
   onSelectPanel?: (panelId: string) => void;
+  selectedZoneId?: string;
+  onSelectZone?: (zoneId: string) => void;
 }
 
 function Cabinet3DOrbitView({
   calculation,
   selectedPanelId,
   onSelectPanel,
+  selectedZoneId,
+  onSelectZone,
 }: Cabinet3DOrbitViewProps) {
   const [yawDeg, setYawDeg] = useState(34);
   const [pitchDeg, setPitchDeg] = useState(20);
@@ -1028,11 +1280,21 @@ function Cabinet3DOrbitView({
     [calculation],
   );
 
+  const shelfPinMarkers = useMemo(
+    () => buildCabinetShelfPinMarkers(calculation),
+    [calculation],
+  );
+
   const orderedQuads: BspQuad[] = [];
   collectBspBackToFront(bspTree, camPos, orderedQuads);
   const drawnMarkerIds = new Set<string>();
+  const drawnShelfPinIds = new Set<string>();
 
   const selectedPanel = panels.find((p) => p.id === selectedPanelId);
+  const selectedZone =
+    calculation.zones.length > 1 && selectedZoneId
+      ? calculation.zones.find((z) => z.id === selectedZoneId) ?? null
+      : null;
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     dragStartRef.current = {
@@ -1106,6 +1368,28 @@ function Cabinet3DOrbitView({
             <span className="text-slate-500">
               Klikněte na dílec pro úpravu parametrů · kliknutím mimo skříňku výběr zrušíte
             </span>
+          )}
+          {calculation.zones.length > 1 && onSelectZone && (
+            <div className="ml-1 inline-flex items-center gap-0.5" role="group" aria-label="Výběr zóny v 3D">
+              {calculation.zones.map((z, zIdx) => {
+                const active = !selectedPanel && selectedZoneId === z.id;
+                return (
+                  <button
+                    key={z.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectZone(z.id)}
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                      active
+                        ? 'border-emerald-700 bg-emerald-700 text-white'
+                        : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Z{zIdx + 1}
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
 
@@ -1255,9 +1539,33 @@ function Cabinet3DOrbitView({
                   );
                 })}
               {renderVisibleConnectionsForQuad(q, connectionMarkers, project, drawnMarkerIds)}
+              {renderShelfPinsForQuad(q, shelfPinMarkers, project, drawnShelfPinIds)}
             </g>
           );
         })}
+
+        {selectedZone && !selectedPanel && (() => {
+          const pad = 2;
+          const b = selectedZone.bounds3D;
+          const corners = [
+            project({ x: b.minX + pad, y: b.minY + pad, z: b.maxZ }),
+            project({ x: b.maxX - pad, y: b.minY + pad, z: b.maxZ }),
+            project({ x: b.maxX - pad, y: b.maxY - pad, z: b.maxZ }),
+            project({ x: b.minX + pad, y: b.maxY - pad, z: b.maxZ }),
+          ];
+          return (
+            <polygon
+              data-testid="selected-zone-highlight-3d"
+              points={corners.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' ')}
+              fill="#10b981"
+              fillOpacity={0.07}
+              stroke="#059669"
+              strokeWidth="1.6"
+              strokeDasharray="5 3"
+              className="pointer-events-none"
+            />
+          );
+        })()}
 
         <g className="pointer-events-none">
           <line
@@ -1347,6 +1655,18 @@ function Cabinet3DOrbitView({
           <span className="inline-flex items-center gap-1">
             <span className="inline-block h-2.5 w-2.5 rounded-full border border-slate-700 bg-slate-200" />
             Konfirmát
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block h-2.5 w-2.5 rounded-xs border border-sky-700 bg-sky-100" />
+            Přest. police
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-full bg-slate-600" />
+            Systém 32
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-full border border-blue-700 bg-blue-300" />
+            Podpěrka
           </span>
         </div>
       </div>
@@ -1538,9 +1858,21 @@ export function SetAssemblyPreview({
     [setInstances, normalizedPlacements],
   );
 
+  const setShelfPinMarkers = useMemo(
+    () =>
+      setInstances.flatMap((inst) =>
+        buildCabinetShelfPinMarkers(inst.calc, {
+          instanceId: inst.instanceId,
+          placement: normalizedPlacements[inst.instanceId],
+        }),
+      ),
+    [setInstances, normalizedPlacements],
+  );
+
   const orderedQuads: BspQuad[] = [];
   collectBspBackToFront(bspTree, camPos, orderedQuads);
   const drawnSetMarkerIds = new Set<string>();
+  const drawnSetPinIds = new Set<string>();
 
   const selectedInstance =
     setInstances.find((inst) => inst.instanceId === effectiveSelectedInstanceId) ?? setInstances[0];
@@ -2154,6 +2486,7 @@ export function SetAssemblyPreview({
                     );
                   })}
                 {renderVisibleConnectionsForQuad(q, connectionMarkers, project, drawnSetMarkerIds)}
+                {renderShelfPinsForQuad(q, setShelfPinMarkers, project, drawnSetPinIds)}
               </g>
             );
           })}
@@ -2239,14 +2572,18 @@ interface TechnicalDrawing2DProps {
   calculation: CabinetCalculationResult;
   selectedPanelId?: string;
   onSelectPanel?: (panelId: string) => void;
+  selectedZoneId?: string;
+  onSelectZone?: (zoneId: string) => void;
 }
 
 function TechnicalDrawing2D({
   calculation,
   selectedPanelId,
   onSelectPanel,
+  selectedZoneId,
+  onSelectZone,
 }: TechnicalDrawing2DProps) {
-  const { cabinet, geometry, panels, carcassMaterial, backMaterial } = calculation;
+  const { cabinet, geometry, panels, carcassMaterial, backMaterial, zones } = calculation;
   const W = Math.max(100, geometry.outerWidthMm);
   const H = Math.max(100, geometry.outerHeightMm);
   const D = Math.max(100, geometry.outerDepthMm);
@@ -2287,6 +2624,102 @@ function TechnicalDrawing2D({
     cabinet.baseMode === 'nozky' && hPlinth > 0
       ? [Math.min(70, W * 0.15), Math.max(W - 70, W * 0.85)]
       : [];
+
+  const interiorOwnerMap = useMemo(
+    () => collectInteriorPanelKeyMap(cabinet.interior),
+    [cabinet.interior],
+  );
+
+  const sideSys32Points = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{ id: string; z: number; y: number; dia: number; title: string }> = [];
+    for (const panel of panels) {
+      if (panel.role !== 'bok-levy' && panel.role !== 'bok-pravy' && panel.role !== 'pricka') {
+        continue;
+      }
+      for (const op of panel.cncOperations) {
+        if (!isSystem32Op(op)) continue;
+        const horni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.widthMm);
+        const worldPt = localToWorld(panel.frame3D, horni.xHorni, horni.yHorni, 0);
+        const key = `${Math.round(worldPt.z * 2)}:${Math.round(worldPt.y * 2)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          id: op.id,
+          z: worldPt.z,
+          y: worldPt.y,
+          dia: op.Ø ?? 5,
+          title: `Systém 32 Ø ${op.Ø ?? 5} mm (${panel.name})`,
+        });
+      }
+    }
+    return out;
+  }, [panels]);
+
+  const adjustableShelfPins2D = useMemo(() => {
+    const out: Array<{
+      id: string;
+      minX: number;
+      maxX: number;
+      y: number;
+      zRear: number;
+      zFront: number;
+      code: string;
+      name: string;
+    }> = [];
+    const panelById = new Map(panels.map((p) => [p.id, p]));
+    for (const zone of zones) {
+      for (const shelfId of zone.shelfPanelIds) {
+        const panel = panelById.get(shelfId);
+        if (!panel || !isAdjustableShelfPanel(panel)) continue;
+        const key = panel.id.slice(cabinet.id.length + 1);
+        const owner = interiorOwnerMap.get(key);
+        const pinCode =
+          owner?.kind === 'shelf' && owner.shelf.shelfPinCode
+            ? owner.shelf.shelfPinCode
+            : calculation.hardwareProfile.shelfPinCode;
+        const [zRear, zFront] = getShelfPinZPositions(panel.bounds3D.minZ, panel.bounds3D.maxZ);
+        out.push({
+          id: panel.id,
+          minX: zone.bounds3D.minX,
+          maxX: zone.bounds3D.maxX,
+          y: panel.bounds3D.minY - 2.5,
+          zRear,
+          zFront,
+          code: pinCode,
+          name: panel.name,
+        });
+      }
+    }
+    return out;
+  }, [zones, panels, cabinet.id, interiorOwnerMap, calculation.hardwareProfile.shelfPinCode]);
+
+  const interiorSeamMarkers2D = useMemo(() => {
+    const out: Array<{ id: string; x: number; y: number; z: number; kind: 'excentr' | 'konfirmat'; title: string }> = [];
+    for (const panel of panels) {
+      if (panel.role !== 'pricka' && !isFixedShelfPanel(panel)) continue;
+      for (const op of panel.cncOperations) {
+        if (isSystem32Op(op)) continue;
+        if (op.Typ !== 'Neprůchozí' || (op.Ø ?? 0) < 12) continue;
+        const horni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.widthMm);
+        const worldPt = localToWorld(
+          panel.frame3D,
+          horni.xHorni,
+          horni.yHorni,
+          op.Plocha === 'Horní' ? panel.thicknessMm : 0,
+        );
+        out.push({
+          id: op.id,
+          x: worldPt.x,
+          y: worldPt.y,
+          z: worldPt.z,
+          kind: 'excentr',
+          title: `Excentr Ø ${op.Ø ?? 15} mm (${panel.name})`,
+        });
+      }
+    }
+    return out;
+  }, [panels]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-white p-2">
@@ -2457,6 +2890,127 @@ function TechnicalDrawing2D({
             );
           })}
 
+          {/* 2D Front Shelf Pins (Podpěrky) under adjustable shelves */}
+          {adjustableShelfPins2D.map((pin) => {
+            const isLocking = pin.code === 'M0100203';
+            const py = frontOriginY + (H - pin.y) * sharedScale;
+            const xL = frontOriginX + (pin.minX + 3) * sharedScale;
+            const xR = frontOriginX + (pin.maxX - 3) * sharedScale;
+            return (
+              <g
+                key={`fp-${pin.id}`}
+                data-hardware-kind="shelf-pin"
+                data-pin-code={pin.code}
+                className="pointer-events-none"
+              >
+                <title>{`Podpěrka police ${pin.code} (${pin.name})`}</title>
+                <circle
+                  cx={xL}
+                  cy={py}
+                  r={2.5}
+                  fill={isLocking ? '#93c5fd' : '#e2e8f0'}
+                  stroke={isLocking ? '#1d4ed8' : '#334155'}
+                  strokeWidth="0.9"
+                />
+                <circle
+                  cx={xR}
+                  cy={py}
+                  r={2.5}
+                  fill={isLocking ? '#93c5fd' : '#e2e8f0'}
+                  stroke={isLocking ? '#1d4ed8' : '#334155'}
+                  strokeWidth="0.9"
+                />
+              </g>
+            );
+          })}
+
+          {/* 2D Front Interior Seam Markers (Excentr) */}
+          {interiorSeamMarkers2D.map((m) => (
+            <circle
+              key={`fm-${m.id}`}
+              data-connection-kind={m.kind}
+              cx={frontOriginX + m.x * sharedScale}
+              cy={frontOriginY + (H - m.y) * sharedScale}
+              r={2.2}
+              fill="#fef3c7"
+              stroke="#b45309"
+              strokeWidth="0.8"
+              className="pointer-events-none"
+            >
+              <title>{m.title}</title>
+            </circle>
+          ))}
+
+          {/* 2D Front Interactive Zone Highlights & Badges */}
+          {zones.length > 1 &&
+            zones.map((zone, zIdx) => {
+              const zx = frontOriginX + zone.bounds3D.minX * sharedScale;
+              const zy = frontOriginY + (H - zone.bounds3D.maxY) * sharedScale;
+              const zw = Math.max(4, (zone.bounds3D.maxX - zone.bounds3D.minX) * sharedScale);
+              const zh = Math.max(4, (zone.bounds3D.maxY - zone.bounds3D.minY) * sharedScale);
+              const isSelectedZone = selectedZoneId === zone.id && !selectedPanelId;
+              return (
+                <g key={`fz-${zone.id}`}>
+                  {isSelectedZone && (
+                    <rect
+                      data-testid="selected-zone-highlight-2d"
+                      x={zx + 1.5}
+                      y={zy + 1.5}
+                      width={Math.max(2, zw - 3)}
+                      height={Math.max(2, zh - 3)}
+                      fill="#10b981"
+                      fillOpacity={0.07}
+                      stroke="#059669"
+                      strokeWidth="1.4"
+                      strokeDasharray="4 2"
+                      className="pointer-events-none"
+                    />
+                  )}
+                  {onSelectZone && zw >= 24 && zh >= 24 && (
+                    <g
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Vybrat zónu Z${zIdx + 1}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectZone(zone.id);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onSelectZone(zone.id);
+                        }
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <rect
+                        x={zx + 4}
+                        y={zy + 4}
+                        width={20}
+                        height={13}
+                        rx={3}
+                        fill={isSelectedZone ? '#047857' : '#ffffff'}
+                        fillOpacity={0.92}
+                        stroke={isSelectedZone ? '#047857' : '#64748b'}
+                        strokeWidth="0.9"
+                      />
+                      <text
+                        x={zx + 14}
+                        y={zy + 13.5}
+                        textAnchor="middle"
+                        fontSize="8.5"
+                        fontWeight="700"
+                        fill={isSelectedZone ? '#ffffff' : '#334155'}
+                      >
+                        Z{zIdx + 1}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+
           <line
             x1={frontOriginX}
             y1={frontOriginY}
@@ -2494,7 +3048,7 @@ function TechnicalDrawing2D({
             {W}
           </text>
 
-          {W > 2 * tC && (
+          {W > 2 * tC && zones.length <= 1 && (
             <>
               <line
                 x1={frontOriginX + tC * sharedScale}
@@ -2670,6 +3224,9 @@ function TechnicalDrawing2D({
             const w = Math.max(2, (b.maxZ - b.minZ) * sharedScale);
             const h = Math.max(2, (b.maxY - b.minY) * sharedScale);
             const isSide = panel.role === 'bok-levy';
+            const isVerticalDivider =
+              panel.role === 'pricka' && panel.id.includes(':pricka-');
+            const isAdjShelf = isAdjustableShelfPanel(panel);
             const isSelected = panel.id === selectedPanelId;
 
             return (
@@ -2689,13 +3246,13 @@ function TechnicalDrawing2D({
                   y={y}
                   width={w}
                   height={h}
-                  fill={isSide ? 'none' : getPanelFill(panel, isSelected)}
-                  fillOpacity={isSide ? 0 : 0.92}
+                  fill={isSide || isVerticalDivider ? 'none' : getPanelFill(panel, isSelected)}
+                  fillOpacity={isSide || isVerticalDivider ? 0 : 0.92}
                   stroke={getPanelStroke(panel, isSelected)}
-                  strokeWidth={isSelected ? 2 : 1.1}
-                  strokeDasharray={isSide ? '6 3' : undefined}
+                  strokeWidth={isSelected ? 2 : isVerticalDivider ? 0.9 : 1.1}
+                  strokeDasharray={isSide ? '6 3' : isVerticalDivider ? '3 3' : undefined}
                 />
-                {!isSide && (
+                {!isSide && !isVerticalDivider && !isAdjShelf && (
                   <rect
                     x={x}
                     y={y}
@@ -2708,6 +3265,73 @@ function TechnicalDrawing2D({
               </g>
             );
           })}
+
+          {/* 2D Side System 32 pin hole columns */}
+          {sideSys32Points.map((pt) => (
+            <circle
+              key={`s32-${pt.id}`}
+              data-connection-kind="sys32"
+              cx={sideOriginX + pt.z * sharedScale}
+              cy={sideOriginY + (H - pt.y) * sharedScale}
+              r={Math.max(1.5, (pt.dia / 2) * sharedScale)}
+              fill="#475569"
+              fillOpacity={0.78}
+              stroke="#0f172a"
+              strokeWidth="0.5"
+              className="pointer-events-none"
+            >
+              <title>{pt.title}</title>
+            </circle>
+          ))}
+
+          {/* 2D Side Shelf Pins (Podpěrky) */}
+          {adjustableShelfPins2D.map((pin) => {
+            const isLocking = pin.code === 'M0100203';
+            const py = sideOriginY + (H - pin.y) * sharedScale;
+            return (
+              <g
+                key={`sp-${pin.id}`}
+                data-hardware-kind="shelf-pin"
+                data-pin-code={pin.code}
+                className="pointer-events-none"
+              >
+                <title>{`Podpěrka police ${pin.code} (${pin.name})`}</title>
+                <circle
+                  cx={sideOriginX + pin.zRear * sharedScale}
+                  cy={py}
+                  r={2.5}
+                  fill={isLocking ? '#93c5fd' : '#e2e8f0'}
+                  stroke={isLocking ? '#1d4ed8' : '#334155'}
+                  strokeWidth="0.9"
+                />
+                <circle
+                  cx={sideOriginX + pin.zFront * sharedScale}
+                  cy={py}
+                  r={2.5}
+                  fill={isLocking ? '#93c5fd' : '#e2e8f0'}
+                  stroke={isLocking ? '#1d4ed8' : '#334155'}
+                  strokeWidth="0.9"
+                />
+              </g>
+            );
+          })}
+
+          {/* 2D Side Interior Excentr Markers */}
+          {interiorSeamMarkers2D.map((m) => (
+            <circle
+              key={`sm-${m.id}`}
+              data-connection-kind={m.kind}
+              cx={sideOriginX + m.z * sharedScale}
+              cy={sideOriginY + (H - m.y) * sharedScale}
+              r={2.4}
+              fill="#fef3c7"
+              stroke="#b45309"
+              strokeWidth="0.8"
+              className="pointer-events-none"
+            >
+              <title>{m.title}</title>
+            </circle>
+          ))}
 
           <line
             x1={sideOriginX}
@@ -2879,6 +3503,8 @@ export function CabinetPreview2D({
   calculation,
   selectedPanelId,
   onSelectPanel,
+  selectedZoneId,
+  onSelectZone,
   viewMode: controlledViewMode,
   onViewModeChange,
 }: CabinetPreview2DProps) {
@@ -2931,12 +3557,16 @@ export function CabinetPreview2D({
           calculation={calculation}
           selectedPanelId={selectedPanelId}
           onSelectPanel={onSelectPanel}
+          selectedZoneId={selectedZoneId}
+          onSelectZone={onSelectZone}
         />
       ) : (
         <TechnicalDrawing2D
           calculation={calculation}
           selectedPanelId={selectedPanelId}
           onSelectPanel={onSelectPanel}
+          selectedZoneId={selectedZoneId}
+          onSelectZone={onSelectZone}
         />
       )}
     </section>

@@ -5,7 +5,7 @@ import {
   type PreviewViewMode,
   SetAssemblyPreview,
 } from './components/CabinetPreview2D';
-import { CarcassConfigForm } from './components/CarcassConfigForm';
+import { CarcassConfigForm, type InspectorTab } from './components/CarcassConfigForm';
 import { CncPartViewerSvg } from './components/CncPartViewerSvg';
 import { HardwareBomTab } from './components/HardwareBomTab';
 import { HardwareSettingsModal } from './components/HardwareSettingsModal';
@@ -47,7 +47,9 @@ export default function App() {
   const [canvasMode, setCanvasMode] = useState<CanvasMode>('overview');
   const [overviewMode, setOverviewMode] = useState<PreviewViewMode>('3d');
   const [isInspectorOpen, setIsInspectorOpen] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('cabinet');
   const [selectedPanelId, setSelectedPanelId] = useState<string>('');
+  const [selectedZoneId, setSelectedZoneId] = useState<string>('zone-root');
   const [materialPickerTarget, setMaterialPickerTarget] = useState<'carcass' | 'back' | null>(
     null,
   );
@@ -99,6 +101,10 @@ export default function App() {
   )
     ? selectedPanelId
     : '';
+
+  const effectiveSelectedZoneId = activeCabinetCalc.zones.some((z) => z.id === selectedZoneId)
+    ? selectedZoneId
+    : (activeCabinetCalc.zones[0]?.id ?? 'zone-root');
 
   const updateProject = (updater: (prev: Project) => Project, nextSelectedCabinetId?: string) => {
     setWorkspace((prev) => {
@@ -225,6 +231,8 @@ export default function App() {
         selectedCabinetId: imported.project.cabinets[0].id,
         cabinetPlacements: imported.cabinetPlacements,
       });
+      setSelectedPanelId('');
+      setSelectedZoneId('zone-root');
       setImportStatus({ kind: 'ok', text: `Načteno: ${file.name}` });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Nepodařilo se načíst soubor JSON.';
@@ -236,6 +244,8 @@ export default function App() {
 
   const handleResetProject = () => {
     setWorkspace(createDefaultWorkspaceState());
+    setSelectedPanelId('');
+    setSelectedZoneId('zone-root');
     setImportStatus(null);
   };
 
@@ -497,6 +507,7 @@ export default function App() {
         onSelectCabinet={(cabId) => {
           setWorkspace((prev) => ({ ...prev, selectedCabinetId: cabId }));
           setSelectedPanelId('');
+          setSelectedZoneId('zone-root');
         }}
         onAddCabinet={handleAddCabinet}
         onDuplicateCabinet={handleDuplicateCabinet}
@@ -616,6 +627,12 @@ export default function App() {
                     calculation={activeCabinetCalc}
                     selectedPanelId={effectiveSelectedPanelId}
                     onSelectPanel={(panelId) => setSelectedPanelId(panelId)}
+                    selectedZoneId={effectiveSelectedZoneId}
+                    onSelectZone={(zoneId) => {
+                      setSelectedZoneId(zoneId);
+                      setSelectedPanelId('');
+                      setInspectorTab('interior');
+                    }}
                     viewMode={overviewMode}
                     onViewModeChange={setOverviewMode}
                   />
@@ -666,6 +683,20 @@ export default function App() {
                     carcassMaterial={activeCabinetCalc.carcassMaterial}
                     backMaterial={activeCabinetCalc.backMaterial}
                     calculatedPanels={activeCabinetCalc.panels}
+                    zones={activeCabinetCalc.zones}
+                    hardwareProfile={activeCabinetCalc.hardwareProfile}
+                    hardwareCatalog={hardwareCatalog}
+                    selectedZoneId={effectiveSelectedZoneId}
+                    activeTab={inspectorTab}
+                    onTabChange={(tab) => {
+                      setInspectorTab(tab);
+                      setSelectedPanelId('');
+                    }}
+                    onSelectZone={(zoneId) => {
+                      setSelectedZoneId(zoneId);
+                      setSelectedPanelId('');
+                    }}
+                    onSelectPanel={(panelId) => setSelectedPanelId(panelId)}
                     selectedPanelId={effectiveSelectedPanelId}
                     onClearSelectedPanel={() => setSelectedPanelId('')}
                     onChange={handleUpdateCabinet}
