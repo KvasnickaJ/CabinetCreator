@@ -7,6 +7,9 @@ import type {
 } from '../types/cabinet';
 
 export const DEFAULT_DOWEL_EDGE_DEPTH_MM = 29;
+export const DEFAULT_FACE_DOWEL_DEPTH_MM = 12;
+export const DEFAULT_JOINT_EDGE_OFFSET_MM = 50;
+export const DEFAULT_MIDDLE_JOINT_THRESHOLD_MM = 500;
 
 export const DEFAULT_HARDWARE_CODES = {
   camBolt: 'M0901956',
@@ -128,6 +131,11 @@ export function createDefaultJoineryConfig(profileId = 'standard-100-screw'): Jo
     dowelMode: 'kolik-separate',
     dowelEdgeDepthMm: profile.defaultDowelEdgeDepthMm,
     hardwareProfileId: profile.id,
+    edgeOffsetMm: DEFAULT_JOINT_EDGE_OFFSET_MM,
+    middleJointThresholdMm: DEFAULT_MIDDLE_JOINT_THRESHOLD_MM,
+    fastenerDowelSpacingMm: profile.system32PitchMm,
+    visibility: 'Viditelná',
+    camHousingFaceMode: 'auto',
   };
 }
 

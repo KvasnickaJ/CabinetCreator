@@ -74,6 +74,8 @@ export type PanelGrainOrientation = 'svisle' | 'vodorovne' | 'libovolne';
 
 export type BaseMode = 'boky-na-zem' | 'nozky';
 
+export type BottomMode = 'vložené' | 'naložené';
+
 export type TopMode = 'vložená' | 'naložená' | 'trnože';
 
 export type BackMode = 'vložená' | 'naložená' | 'v-drazce';
@@ -81,6 +83,18 @@ export type BackMode = 'vložená' | 'naložená' | 'v-drazce';
 export type DowelMode = 'kolik-installed' | 'kolik-separate';
 
 export type JoineryMethod = 'excentr-kolik' | 'kolik' | 'konfirmat';
+
+export type JointVisibility = 'Skrytá' | 'Viditelná';
+
+export type CarcassJointId =
+  | 'dno-levy'
+  | 'dno-pravy'
+  | 'puda-levy'
+  | 'puda-pravy'
+  | 'trnoz-predni-levy'
+  | 'trnoz-predni-pravy'
+  | 'trnoz-zadni-levy'
+  | 'trnoz-zadni-pravy';
 
 export type CabinetPartRole =
   | 'bok-levy'
@@ -118,11 +132,36 @@ export interface JoineryConfig {
   dowelEdgeDepthMm: number;
   /** Optional override for cam + dowel hardware profile ID. */
   hardwareProfileId?: string;
+  /** Offset of outer joint anchors from front/rear panel edges in mm (default 50 mm). */
+  edgeOffsetMm?: number;
+  /** Cabinet depth threshold in mm above which a middle joint pair is automatically added (default 500 mm). */
+  middleJointThresholdMm?: number;
+  /** Center-to-center spacing in mm between fastener and dowel (default 32 mm). */
+  fastenerDowelSpacingMm?: number;
+  /** Global joint visibility ('Skrytá' = Dowel + Confirmat; 'Viditelná' = Dowel + Excentr). */
+  visibility?: JointVisibility;
+  /** Per-joint visibility overrides ('Skrytá' vs 'Viditelná'). */
+  jointVisibilityOverrides?: Partial<Record<CarcassJointId, JointVisibility>>;
+  /** Face selection for Excentr ø15 housing ('auto' uses Spodní on raised inset Dno and Horní otherwise). */
+  camHousingFaceMode?: 'auto' | 'horni' | 'spodni';
 }
 
 export type PanelGrainSettings = Partial<Record<CabinetPartRole, PanelGrainOrientation>>;
 
-export type EdgeBandingThicknessMm = 0 | 0.4 | 1 | 2;
+export type EdgeBandingThicknessMm = 0 | 0.4 | 0.45 | 1 | 2;
+
+export interface PanelCncEdges {
+  /** Hrana 1: spodní hrana (Y = 0) při pohledu na Horní plochu */
+  hrana1Mm: EdgeBandingThicknessMm;
+  /** Hrana 2: pravá hrana (X = Délka) při pohledu na Horní plochu */
+  hrana2Mm: EdgeBandingThicknessMm;
+  /** Hrana 3: horní hrana (Y = Šířka) při pohledu na Horní plochu */
+  hrana3Mm: EdgeBandingThicknessMm;
+  /** Hrana 4: levá hrana (X = 0) při pohledu na Horní plochu */
+  hrana4Mm: EdgeBandingThicknessMm;
+}
+
+export type PanelEdgeOverride = Partial<PanelCncEdges & EdgeBandingSpec>;
 
 export interface EdgeBandingSpec {
   /** Přední hrana (L1 / viditelná) */
@@ -141,6 +180,12 @@ export interface PlinthConfig {
   heightMm: number;
   frontRecessMm: number;
   includeFrontPlinthBoard: boolean;
+  /** Optional rear plinth rail when baseMode === 'boky-na-zem' and heightMm > 0. */
+  includeRearPlinthRail?: boolean;
+  /** Optional rear recess for rear plinth rail in mm (default 50 mm). */
+  rearRecessMm?: number;
+  /** Optional explicit adjustable leg count when baseMode === 'nozky'. */
+  legCount?: number;
 }
 
 export interface ShelfConfig {
@@ -205,6 +250,7 @@ export interface CabinetConfig {
   frontMaterialId: number;
   backMaterialId: number;
   baseMode: BaseMode;
+  bottomMode?: BottomMode;
   plinth: PlinthConfig;
   topMode: TopMode;
   trnozWidthMm: number;
@@ -213,6 +259,7 @@ export interface CabinetConfig {
   grainOrientation: PanelGrainOrientation;
   panelGrainOverrides: PanelGrainSettings;
   defaultEdgeBanding: EdgeBandingSpec;
+  panelEdgeOverrides?: Partial<Record<string, PanelEdgeOverride>>;
   shelves: ShelfConfig;
   doors: DoorConfig;
   drawers: DrawerConfig[];
@@ -229,7 +276,20 @@ export interface Project {
   cabinets: CabinetConfig[];
 }
 
-export type CncOperationType = 'Vrtání' | 'Frézování' | 'Drážka' | 'Polodrážka';
+export type CncFace = 'Horní' | 'Spodní';
+
+export type CncEdgeName = 'Hrana 1' | 'Hrana 2' | 'Hrana 3' | 'Hrana 4';
+
+export type CncGrooveDirection = 'X+' | 'X-' | 'Y+' | 'Y-';
+
+export type CncHranaValue = CncEdgeName | CncGrooveDirection;
+
+export type CncOperationType =
+  | 'Průchozí'
+  | 'Neprůchozí'
+  | 'Jen vrtání'
+  | 'Kolík 8x35'
+  | 'Řezání drážky';
 
 export const CNC_TABLE_HEADERS = [
   'Plocha',
@@ -249,14 +309,16 @@ export type CncTableHeader = (typeof CNC_TABLE_HEADERS)[number];
 export interface CncOperation {
   id: string;
   partId: string;
-  Plocha: string;
+  Plocha: CncFace;
   Typ: CncOperationType;
   Ø: number | null;
   X: number;
   Y: number;
   Z: number | null;
   Šířka: number | null;
-  'd / hl': number;
-  Hrana: string | null;
+  'd / hl': number | null;
+  Hrana: CncHranaValue | null;
   note?: string;
+  /** Optional pairing tag for intentional mated holes (e.g. Excentr edge cross-hole + ø15 cam housing). */
+  jointPairId?: string;
 }

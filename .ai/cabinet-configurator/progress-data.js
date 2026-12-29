@@ -10,15 +10,15 @@ window.__AI_WORKFLOW_DATA__ = {
   "domain": "software",
   "est_budget_hours": 72,
   "prompt_for_telemetry": false,
-  "generated_at": "2026-12-29T14:23:29Z",
+  "generated_at": "2026-12-29T15:34:11Z",
   "summary": {
     "total_parts": 3,
-    "passed_parts": 1,
+    "passed_parts": 2,
     "awaiting_human_parts": 0,
     "total_est_human_hours": 72,
-    "passed_est_human_hours": 6,
+    "passed_est_human_hours": 20,
     "unplanned_reserved_hours": 40,
-    "progress_pct": 8.33,
+    "progress_pct": 27.78,
     "plan_state": "staged",
     "is_staged": true,
     "has_subplans": false,
@@ -81,12 +81,27 @@ window.__AI_WORKFLOW_DATA__ = {
         "part-01"
       ],
       "est_human_hours": 14,
-      "status": "pending",
-      "branch": null,
-      "handover_ids": [],
-      "verified_cmd": null,
-      "updated_at": null,
-      "attempts": [],
+      "status": "passed",
+      "branch": "feat/cabinet-configurator",
+      "handover_ids": [
+        "HO-P02-to-P03-engine-api"
+      ],
+      "verified_cmd": "npm run typecheck && npm run lint && npm test",
+      "updated_at": "2026-12-29T15:33:45Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "passed",
+          "ai_credits": null,
+          "tokens_in": null,
+          "tokens_out": null,
+          "tokens_total": null,
+          "ai_minutes": null,
+          "human_minutes": null,
+          "note": "Implemented pure TypeScript carcass, CNC, 3D joinery, Czech collision validator, and multi-cabinet BOM engine with 23/23 Vitest tests passing.",
+          "timestamp": "2026-12-29T15:33:45Z"
+        }
+      ],
       "totals": {
         "ai_credits": null,
         "tokens_in": null,

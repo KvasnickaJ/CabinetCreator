@@ -1,0 +1,744 @@
+import { PLINTH_LEG_HEIGHT_BY_CODE } from '../data/hardwareProfiles';
+import type {
+  BottomMode,
+  CabinetConfig,
+  CabinetPartRole,
+  CncEdgeName,
+  CncOperation,
+  EdgeBandingSpec,
+  EdgeBandingThicknessMm,
+  MaterialItem,
+  PanelCncEdges,
+  PanelEdgeOverride,
+  PanelGrainOrientation,
+} from '../types/cabinet';
+import {
+  type Box3D,
+  type CalculatedPanel,
+  computePanelWorldBox3D,
+  createPanelFrame3D,
+  dotVec,
+  getEdgeOutwardNormalWorld,
+  projectWorldGroove,
+  roundMm,
+  shouldRotateForLibovolne,
+  type Vec3,
+  vec3,
+} from './cnc';
+
+export interface CarcassGeometrySummary {
+  outerWidthMm: number;
+  outerHeightMm: number;
+  outerDepthMm: number;
+  plinthHeightMm: number;
+  carcassRearZMm: number;
+  bottomMode: BottomMode;
+  topHasBackGroove: boolean;
+  hasBackGrooveOrRabbet: boolean;
+  backCutWidthZMm: number;
+  backCutDepthMm: number;
+  backCenterlineZMm: number;
+}
+
+export interface CarcassBuildResult {
+  panels: CalculatedPanel[];
+  cncOperations: CncOperation[];
+  geometry: CarcassGeometrySummary;
+}
+
+const WORLD_POS_X = vec3(1, 0, 0);
+const WORLD_NEG_X = vec3(-1, 0, 0);
+const WORLD_POS_Y = vec3(0, 1, 0);
+const WORLD_NEG_Y = vec3(0, -1, 0);
+const WORLD_POS_Z = vec3(0, 0, 1);
+const WORLD_NEG_Z = vec3(0, 0, -1);
+
+function resolveEffectivePlinthHeightMm(cabinet: CabinetConfig): number {
+  if (cabinet.baseMode === 'nozky') {
+    return cabinet.plinth.heightMm > 0
+      ? cabinet.plinth.heightMm
+      : PLINTH_LEG_HEIGHT_BY_CODE[cabinet.plinth.legHardwareCode];
+  }
+  return Math.max(0, cabinet.plinth.heightMm);
+}
+
+/**
+ * Resolves the effective grain orientation and whether to rotate the panel's canonical `(axisU, axisV)` frame 90°.
+ * Canonical `axisU` is chosen as:
+ * - vertical (`worldY`) for vertical panels (`bok-levy`, `bok-pravy`, `zada`)
+ * - horizontal left-to-right (`worldX`) for horizontal panels (`dno`, `puda`, `trnoz`) and plinth strip (`sokl`)
+ */
+function resolvePanelRotation(params: {
+  role: CabinetPartRole;
+  cabinet: CabinetConfig;
+  material: MaterialItem;
+  spanU: number;
+  spanV: number;
+}): { grainOrientation: PanelGrainOrientation; rotate90: boolean } {
+  const { role, cabinet, material, spanU, spanV } = params;
+  const explicitOverride = cabinet.panelGrainOverrides[role];
+  const isVerticalCanonical = role === 'bok-levy' || role === 'bok-pravy' || role === 'zada';
+
+  let effectiveOrientation: PanelGrainOrientation;
+  if (explicitOverride) {
+    effectiveOrientation = explicitOverride;
+  } else if (material.defaultGrainDirection === 'libovolne' && cabinet.grainOrientation === 'libovolne') {
+    effectiveOrientation = 'libovolne';
+  } else if (isVerticalCanonical) {
+    effectiveOrientation = cabinet.grainOrientation;
+  } else {
+    // Horizontal panels (dno, puda, trnoz) and plinth rails run grain along cabinet width (+X)
+    // unless explicitly overridden in panelGrainOverrides or set to 'libovolne'.
+    effectiveOrientation = cabinet.grainOrientation === 'libovolne' ? 'libovolne' : 'vodorovne';
+  }
+
+  if (effectiveOrientation === 'libovolne') {
+    return {
+      grainOrientation: 'libovolne',
+      rotate90: shouldRotateForLibovolne(spanU, spanV, material),
+    };
+  }
+
+  if (isVerticalCanonical) {
+    // Canonical axisU is vertical ('svisle'), so 'vodorovne' rotates 90°
+    return {
+      grainOrientation: effectiveOrientation,
+      rotate90: effectiveOrientation === 'vodorovne',
+    };
+  }
+
+  // Canonical axisU is horizontal ('vodorovne'), so explicit 'svisle' rotates 90°
+  return {
+    grainOrientation: effectiveOrientation,
+    rotate90: effectiveOrientation === 'svisle',
+  };
+}
+
+interface SemanticEdgeExposure {
+  frontEdge: EdgeBandingThicknessMm;
+  rearEdge: EdgeBandingThicknessMm;
+  positiveSecondaryEdge: EdgeBandingThicknessMm;
+  negativeSecondaryEdge: EdgeBandingThicknessMm;
+  primaryFrontNormal: Vec3;
+  primaryRearNormal: Vec3;
+  positiveSecondaryNormal: Vec3;
+  negativeSecondaryNormal: Vec3;
+}
+
+function resolveAutoEdgesForPanel(params: {
+  panelId: string;
+  role: CabinetPartRole;
+  material: MaterialItem;
+  frame: CalculatedPanel['frame3D'];
+  exposure: SemanticEdgeExposure;
+  override?: PanelEdgeOverride;
+}): PanelCncEdges {
+  const { material, frame, exposure, override } = params;
+  const isThinBoard = material.thicknessMm < 8;
+
+  const frontVal = override?.frontMm ?? (isThinBoard ? 0 : exposure.frontEdge);
+  const rearVal = override?.backMm ?? (isThinBoard ? 0 : exposure.rearEdge);
+  const posSecVal = override?.topOrLeftMm ?? (isThinBoard ? 0 : exposure.positiveSecondaryEdge);
+  const negSecVal =
+    override?.bottomOrRightMm ?? (isThinBoard ? 0 : exposure.negativeSecondaryEdge);
+
+  const mapSingleEdge = (edge: CncEdgeName): EdgeBandingThicknessMm => {
+    const outNormal = getEdgeOutwardNormalWorld(frame, edge);
+    if (dotVec(outNormal, exposure.primaryFrontNormal) > 0.99) return frontVal;
+    if (dotVec(outNormal, exposure.primaryRearNormal) > 0.99) return rearVal;
+    if (dotVec(outNormal, exposure.positiveSecondaryNormal) > 0.99) return posSecVal;
+    if (dotVec(outNormal, exposure.negativeSecondaryNormal) > 0.99) return negSecVal;
+    return 0;
+  };
+
+  return {
+    hrana1Mm: override?.hrana1Mm ?? mapSingleEdge('Hrana 1'),
+    hrana2Mm: override?.hrana2Mm ?? mapSingleEdge('Hrana 2'),
+    hrana3Mm: override?.hrana3Mm ?? mapSingleEdge('Hrana 3'),
+    hrana4Mm: override?.hrana4Mm ?? mapSingleEdge('Hrana 4'),
+  };
+}
+
+function lookupEdgeOverride(
+  cabinet: CabinetConfig,
+  panelKey: string,
+  role: CabinetPartRole,
+): PanelEdgeOverride | undefined {
+  if (!cabinet.panelEdgeOverrides) return undefined;
+  return cabinet.panelEdgeOverrides[panelKey] ?? cabinet.panelEdgeOverrides[role];
+}
+
+function instantiatePanel(params: {
+  cabinet: CabinetConfig;
+  panelKey: string;
+  role: CabinetPartRole;
+  name: string;
+  material: MaterialItem;
+  baseOrigin: Vec3;
+  axisU: Vec3;
+  spanU: number;
+  axisV: Vec3;
+  spanV: number;
+  exposure: SemanticEdgeExposure;
+}): CalculatedPanel {
+  const {
+    cabinet,
+    panelKey,
+    role,
+    name,
+    material,
+    baseOrigin,
+    axisU,
+    spanU,
+    axisV,
+    spanV,
+    exposure,
+  } = params;
+
+  const { grainOrientation, rotate90 } = resolvePanelRotation({
+    role,
+    cabinet,
+    material,
+    spanU,
+    spanV,
+  });
+
+  const { frame, lengthMm, widthMm } = createPanelFrame3D({
+    baseOrigin,
+    axisU,
+    spanU,
+    axisV,
+    spanV,
+    rotate90,
+  });
+
+  const override = lookupEdgeOverride(cabinet, panelKey, role);
+  const edges = resolveAutoEdgesForPanel({
+    panelId: panelKey,
+    role,
+    material,
+    frame,
+    exposure,
+    override,
+  });
+
+  const cutLengthMm = roundMm(lengthMm - edges.hrana4Mm - edges.hrana2Mm);
+  const cutWidthMm = roundMm(widthMm - edges.hrana1Mm - edges.hrana3Mm);
+  const bounds3D: Box3D = computePanelWorldBox3D(frame, lengthMm, widthMm, material.thicknessMm);
+
+  return {
+    id: `${cabinet.id}:${panelKey}`,
+    cabinetId: cabinet.id,
+    role,
+    name,
+    materialId: material.id,
+    materialName: material.name,
+    lengthMm,
+    widthMm,
+    thicknessMm: material.thicknessMm,
+    cutLengthMm,
+    cutWidthMm,
+    grainOrientation,
+    isRotated90: rotate90,
+    edges,
+    quantity: 1,
+    frame3D: frame,
+    bounds3D,
+    cncOperations: [],
+    materialMaxX: material.maxX,
+    materialMaxY: material.maxY,
+  };
+}
+
+function normalizeDefaultEdgeSpec(spec: EdgeBandingSpec): {
+  frontMm: EdgeBandingThicknessMm;
+  rearExposedMm: EdgeBandingThicknessMm;
+  exposedSideTopLeftMm: EdgeBandingThicknessMm;
+  exposedSideBottomRightMm: EdgeBandingThicknessMm;
+} {
+  return {
+    frontMm: spec.frontMm,
+    rearExposedMm: spec.backMm,
+    exposedSideTopLeftMm: spec.topOrLeftMm,
+    exposedSideBottomRightMm: spec.bottomOrRightMm,
+  };
+}
+
+/**
+ * Generates all finished carcass, plinth, and back panels plus any back `Řezání drážky`
+ * (internal grooves and rear-edge rabbets / `polodrážka`) in cabinet 3D space `[0..W] × [0..H] × [0..D]`.
+ */
+export function buildCarcassPanels(
+  cabinet: CabinetConfig,
+  carcassMaterial: MaterialItem,
+  backMaterial: MaterialItem,
+): CarcassBuildResult {
+  const W = cabinet.widthMm;
+  const H = cabinet.heightMm;
+  const D = cabinet.depthMm;
+  const tC = carcassMaterial.thicknessMm;
+  const tB = backMaterial.thicknessMm;
+  const bottomMode: BottomMode = cabinet.bottomMode ?? 'vložené';
+  const hPlinth = resolveEffectivePlinthHeightMm(cabinet);
+  const edgeDefaults = normalizeDefaultEdgeSpec(cabinet.defaultEdgeBanding);
+
+  const isOverlayBack = cabinet.back.mode === 'naložená';
+  const isEdgeRabbet = !isOverlayBack && cabinet.back.useEdgeRabbet;
+  const isInternalGroove = cabinet.back.mode === 'v-drazce' && !cabinet.back.useEdgeRabbet;
+  const hasBackGrooveOrRabbet = isEdgeRabbet || isInternalGroove;
+
+  const zCarcassRear = isOverlayBack ? tB : 0;
+  const mainDepth = roundMm(D - zCarcassRear);
+
+  // Side vertical span
+  const ySideBottom =
+    bottomMode === 'naložené'
+      ? hPlinth + tC
+      : cabinet.baseMode === 'boky-na-zem'
+        ? 0
+        : hPlinth;
+  const ySideTop = cabinet.topMode === 'naložená' ? H - tC : H;
+  const sideHeight = roundMm(ySideTop - ySideBottom);
+
+  // Back groove / rabbet parameters
+  const backCutWidthZMm = isEdgeRabbet
+    ? cabinet.back.rabbetWidthMm
+    : isInternalGroove
+      ? cabinet.back.grooveWidthMm
+      : 0;
+  const backCutDepthMm = isEdgeRabbet
+    ? cabinet.back.rabbetDepthMm
+    : isInternalGroove
+      ? cabinet.back.grooveDepthMm
+      : 0;
+  const backCenterlineZMm = isEdgeRabbet
+    ? roundMm(backCutWidthZMm / 2)
+    : isInternalGroove
+      ? roundMm(cabinet.back.backInsetMm + backCutWidthZMm / 2)
+      : 0;
+
+  const rearGrooveFrontZ = isEdgeRabbet
+    ? backCutWidthZMm
+    : isInternalGroove
+      ? cabinet.back.backInsetMm + backCutWidthZMm
+      : 0;
+
+  const topHasBackGroove =
+    hasBackGrooveOrRabbet &&
+    (cabinet.topMode === 'vložená' ||
+      cabinet.topMode === 'naložená' ||
+      (cabinet.topMode === 'trnože' && cabinet.trnozWidthMm >= rearGrooveFrontZ + 4));
+
+  const panels: CalculatedPanel[] = [];
+  const cncOperations: CncOperation[] = [];
+
+  // 1. Bok levý (x ∈ [0, tC], Horní at x = tC facing +X)
+  const sideRearEdgeMm: EdgeBandingThicknessMm = isOverlayBack ? 0 : edgeDefaults.rearExposedMm;
+  const sideTopEdgeMm: EdgeBandingThicknessMm =
+    cabinet.topMode === 'naložená' ? 0 : edgeDefaults.exposedSideTopLeftMm;
+  const sideBottomEdgeMm: EdgeBandingThicknessMm =
+    bottomMode === 'naložené' ? 0 : edgeDefaults.exposedSideBottomRightMm;
+
+  const bokLevy = instantiatePanel({
+    cabinet,
+    panelKey: 'bok-levy',
+    role: 'bok-levy',
+    name: 'Bok levý',
+    material: carcassMaterial,
+    baseOrigin: vec3(0, ySideBottom, zCarcassRear),
+    axisU: WORLD_POS_Y,
+    spanU: sideHeight,
+    axisV: WORLD_POS_Z,
+    spanV: mainDepth,
+    exposure: {
+      frontEdge: edgeDefaults.frontMm,
+      rearEdge: sideRearEdgeMm,
+      positiveSecondaryEdge: sideTopEdgeMm,
+      negativeSecondaryEdge: sideBottomEdgeMm,
+      primaryFrontNormal: WORLD_POS_Z,
+      primaryRearNormal: WORLD_NEG_Z,
+      positiveSecondaryNormal: WORLD_POS_Y,
+      negativeSecondaryNormal: WORLD_NEG_Y,
+    },
+  });
+  panels.push(bokLevy);
+
+  // 2. Bok pravý (x ∈ [W - tC, W], Horní at x = W - tC facing -X)
+  const bokPravy = instantiatePanel({
+    cabinet,
+    panelKey: 'bok-pravy',
+    role: 'bok-pravy',
+    name: 'Bok pravý',
+    material: carcassMaterial,
+    baseOrigin: vec3(W, ySideBottom, D),
+    axisU: WORLD_POS_Y,
+    spanU: sideHeight,
+    axisV: WORLD_NEG_Z,
+    spanV: mainDepth,
+    exposure: {
+      frontEdge: edgeDefaults.frontMm,
+      rearEdge: sideRearEdgeMm,
+      positiveSecondaryEdge: sideTopEdgeMm,
+      negativeSecondaryEdge: sideBottomEdgeMm,
+      primaryFrontNormal: WORLD_POS_Z,
+      primaryRearNormal: WORLD_NEG_Z,
+      positiveSecondaryNormal: WORLD_POS_Y,
+      negativeSecondaryNormal: WORLD_NEG_Y,
+    },
+  });
+  panels.push(bokPravy);
+
+  // 3. Dno (y ∈ [hPlinth, hPlinth + tC], Horní at y = hPlinth + tC facing +Y)
+  const xBottomMin = bottomMode === 'vložené' ? tC : 0;
+  const xBottomMax = bottomMode === 'vložené' ? W - tC : W;
+  const bottomWidth = roundMm(xBottomMax - xBottomMin);
+  const bottomSideLeftMm: EdgeBandingThicknessMm =
+    bottomMode === 'vložené' ? 0 : edgeDefaults.exposedSideTopLeftMm || edgeDefaults.frontMm;
+  const bottomSideRightMm: EdgeBandingThicknessMm =
+    bottomMode === 'vložené' ? 0 : edgeDefaults.exposedSideBottomRightMm || edgeDefaults.frontMm;
+
+  const dno = instantiatePanel({
+    cabinet,
+    panelKey: 'dno',
+    role: 'dno',
+    name: 'Dno',
+    material: carcassMaterial,
+    baseOrigin: vec3(xBottomMin, hPlinth, D),
+    axisU: WORLD_POS_X,
+    spanU: bottomWidth,
+    axisV: WORLD_NEG_Z,
+    spanV: mainDepth,
+    exposure: {
+      frontEdge: edgeDefaults.frontMm,
+      rearEdge: isOverlayBack ? 0 : edgeDefaults.rearExposedMm,
+      positiveSecondaryEdge: bottomSideLeftMm,
+      negativeSecondaryEdge: bottomSideRightMm,
+      primaryFrontNormal: WORLD_POS_Z,
+      primaryRearNormal: WORLD_NEG_Z,
+      positiveSecondaryNormal: WORLD_NEG_X,
+      negativeSecondaryNormal: WORLD_POS_X,
+    },
+  });
+  panels.push(dno);
+
+  // 4. Top panel(s): Půda ('vložená' | 'naložená') or Trnože ('trnože')
+  let pudaPanel: CalculatedPanel | null = null;
+  let trnozZadniPanel: CalculatedPanel | null = null;
+
+  if (cabinet.topMode === 'vložená' || cabinet.topMode === 'naložená') {
+    const xTopMin = cabinet.topMode === 'vložená' ? tC : 0;
+    const xTopMax = cabinet.topMode === 'vložená' ? W - tC : W;
+    const topWidth = roundMm(xTopMax - xTopMin);
+    const topSideLeftMm: EdgeBandingThicknessMm =
+      cabinet.topMode === 'vložená' ? 0 : edgeDefaults.exposedSideTopLeftMm || edgeDefaults.frontMm;
+    const topSideRightMm: EdgeBandingThicknessMm =
+      cabinet.topMode === 'vložená'
+        ? 0
+        : edgeDefaults.exposedSideBottomRightMm || edgeDefaults.frontMm;
+
+    pudaPanel = instantiatePanel({
+      cabinet,
+      panelKey: 'puda',
+      role: 'puda',
+      name: 'Půda',
+      material: carcassMaterial,
+      baseOrigin: vec3(xTopMin, H, zCarcassRear),
+      axisU: WORLD_POS_X,
+      spanU: topWidth,
+      axisV: WORLD_POS_Z,
+      spanV: mainDepth,
+      exposure: {
+        frontEdge: edgeDefaults.frontMm,
+        rearEdge: isOverlayBack ? 0 : edgeDefaults.rearExposedMm,
+        positiveSecondaryEdge: topSideLeftMm,
+        negativeSecondaryEdge: topSideRightMm,
+        primaryFrontNormal: WORLD_POS_Z,
+        primaryRearNormal: WORLD_NEG_Z,
+        positiveSecondaryNormal: WORLD_NEG_X,
+        negativeSecondaryNormal: WORLD_POS_X,
+      },
+    });
+    panels.push(pudaPanel);
+  } else {
+    // 'trnože': front & rear top stretchers inset between Bok levý and Bok pravý
+    const stretcherSpanX = roundMm(W - 2 * tC);
+    const stretcherDepth = roundMm(cabinet.trnozWidthMm);
+
+    const trnozPredni = instantiatePanel({
+      cabinet,
+      panelKey: 'trnoz-predni',
+      role: 'trnoz',
+      name: 'Trnož přední',
+      material: carcassMaterial,
+      baseOrigin: vec3(tC, H, D - stretcherDepth),
+      axisU: WORLD_POS_X,
+      spanU: stretcherSpanX,
+      axisV: WORLD_POS_Z,
+      spanV: stretcherDepth,
+      exposure: {
+        frontEdge: edgeDefaults.frontMm,
+        rearEdge: edgeDefaults.rearExposedMm,
+        positiveSecondaryEdge: 0,
+        negativeSecondaryEdge: 0,
+        primaryFrontNormal: WORLD_POS_Z,
+        primaryRearNormal: WORLD_NEG_Z,
+        positiveSecondaryNormal: WORLD_NEG_X,
+        negativeSecondaryNormal: WORLD_POS_X,
+      },
+    });
+    panels.push(trnozPredni);
+
+    const zRearStretcherStart =
+      hasBackGrooveOrRabbet && !topHasBackGroove ? rearGrooveFrontZ : zCarcassRear;
+
+    trnozZadniPanel = instantiatePanel({
+      cabinet,
+      panelKey: 'trnoz-zadni',
+      role: 'trnoz',
+      name: 'Trnož zadní',
+      material: carcassMaterial,
+      baseOrigin: vec3(tC, H, zRearStretcherStart),
+      axisU: WORLD_POS_X,
+      spanU: stretcherSpanX,
+      axisV: WORLD_POS_Z,
+      spanV: stretcherDepth,
+      exposure: {
+        frontEdge: edgeDefaults.rearExposedMm,
+        rearEdge: isOverlayBack ? 0 : edgeDefaults.rearExposedMm,
+        positiveSecondaryEdge: 0,
+        negativeSecondaryEdge: 0,
+        primaryFrontNormal: WORLD_POS_Z,
+        primaryRearNormal: WORLD_NEG_Z,
+        positiveSecondaryNormal: WORLD_NEG_X,
+        negativeSecondaryNormal: WORLD_POS_X,
+      },
+    });
+    panels.push(trnozZadniPanel);
+  }
+
+  // 5. Záda (back panel) + back groove / rabbet CNC operations
+  let xBackMin: number;
+  let xBackMax: number;
+  let yBackMin: number;
+  let yBackMax: number;
+  let zBackMin: number;
+
+  if (isOverlayBack) {
+    xBackMin = 0;
+    xBackMax = W;
+    yBackMin = hPlinth;
+    yBackMax = H;
+    zBackMin = 0;
+  } else if (hasBackGrooveOrRabbet) {
+    xBackMin = tC - backCutDepthMm;
+    xBackMax = W - tC + backCutDepthMm;
+    yBackMin = hPlinth + tC - backCutDepthMm;
+    yBackMax = topHasBackGroove ? H - tC + backCutDepthMm : H;
+    zBackMin = isEdgeRabbet ? Math.max(0, backCutWidthZMm - tB) : cabinet.back.backInsetMm;
+  } else {
+    // 'vložená' flush inset without rabbet
+    xBackMin = tC;
+    xBackMax = W - tC;
+    yBackMin = hPlinth + tC;
+    yBackMax = H - tC;
+    zBackMin = 0;
+  }
+
+  const backSpanX = roundMm(xBackMax - xBackMin);
+  const backSpanY = roundMm(yBackMax - yBackMin);
+  const backPerimeterEdge: EdgeBandingThicknessMm = isOverlayBack ? edgeDefaults.rearExposedMm : 0;
+
+  const zada = instantiatePanel({
+    cabinet,
+    panelKey: 'zada',
+    role: 'zada',
+    name: 'Záda',
+    material: backMaterial,
+    baseOrigin: vec3(xBackMax, yBackMin, zBackMin),
+    axisU: WORLD_POS_Y,
+    spanU: backSpanY,
+    axisV: WORLD_NEG_X,
+    spanV: backSpanX,
+    exposure: {
+      frontEdge: backPerimeterEdge,
+      rearEdge: backPerimeterEdge,
+      positiveSecondaryEdge: backPerimeterEdge,
+      negativeSecondaryEdge: backPerimeterEdge,
+      primaryFrontNormal: WORLD_POS_Y,
+      primaryRearNormal: WORLD_NEG_Y,
+      positiveSecondaryNormal: WORLD_NEG_X,
+      negativeSecondaryNormal: WORLD_POS_X,
+    },
+  });
+  panels.push(zada);
+
+  if (hasBackGrooveOrRabbet) {
+    const grooveLabel = isEdgeRabbet ? 'Polodrážka pro záda' : 'Drážka pro záda';
+    const ySideGrooveStart = Math.max(ySideBottom, yBackMin);
+    const ySideGrooveEnd = Math.min(ySideTop, yBackMax);
+
+    const leftGroove = projectWorldGroove({
+      id: `${bokLevy.id}:back-groove`,
+      partId: bokLevy.id,
+      frame: bokLevy.frame3D,
+      widthMm: bokLevy.widthMm,
+      thicknessMm: bokLevy.thicknessMm,
+      worldStartCenter: vec3(tC, ySideGrooveStart, backCenterlineZMm),
+      worldEndCenter: vec3(tC, ySideGrooveEnd, backCenterlineZMm),
+      grooveWidthMm: backCutWidthZMm,
+      grooveDepthMm: backCutDepthMm,
+      face: 'Horní',
+      note: grooveLabel,
+    });
+    bokLevy.cncOperations.push(leftGroove);
+    cncOperations.push(leftGroove);
+
+    const rightGroove = projectWorldGroove({
+      id: `${bokPravy.id}:back-groove`,
+      partId: bokPravy.id,
+      frame: bokPravy.frame3D,
+      widthMm: bokPravy.widthMm,
+      thicknessMm: bokPravy.thicknessMm,
+      worldStartCenter: vec3(W - tC, ySideGrooveStart, backCenterlineZMm),
+      worldEndCenter: vec3(W - tC, ySideGrooveEnd, backCenterlineZMm),
+      grooveWidthMm: backCutWidthZMm,
+      grooveDepthMm: backCutDepthMm,
+      face: 'Horní',
+      note: grooveLabel,
+    });
+    bokPravy.cncOperations.push(rightGroove);
+    cncOperations.push(rightGroove);
+
+    const xBottomGrooveStart = Math.max(xBottomMin, xBackMin);
+    const xBottomGrooveEnd = Math.min(xBottomMax, xBackMax);
+    const bottomGroove = projectWorldGroove({
+      id: `${dno.id}:back-groove`,
+      partId: dno.id,
+      frame: dno.frame3D,
+      widthMm: dno.widthMm,
+      thicknessMm: dno.thicknessMm,
+      worldStartCenter: vec3(xBottomGrooveStart, hPlinth + tC, backCenterlineZMm),
+      worldEndCenter: vec3(xBottomGrooveEnd, hPlinth + tC, backCenterlineZMm),
+      grooveWidthMm: backCutWidthZMm,
+      grooveDepthMm: backCutDepthMm,
+      face: 'Horní',
+      note: grooveLabel,
+    });
+    dno.cncOperations.push(bottomGroove);
+    cncOperations.push(bottomGroove);
+
+    const groovedTopTarget = pudaPanel ?? (topHasBackGroove ? trnozZadniPanel : null);
+    if (groovedTopTarget) {
+      const xTopBoundMin = groovedTopTarget.bounds3D.minX;
+      const xTopBoundMax = groovedTopTarget.bounds3D.maxX;
+      const xTopGrooveStart = Math.max(xTopBoundMin, xBackMin);
+      const xTopGrooveEnd = Math.min(xTopBoundMax, xBackMax);
+
+      const topGroove = projectWorldGroove({
+        id: `${groovedTopTarget.id}:back-groove`,
+        partId: groovedTopTarget.id,
+        frame: groovedTopTarget.frame3D,
+        widthMm: groovedTopTarget.widthMm,
+        thicknessMm: groovedTopTarget.thicknessMm,
+        worldStartCenter: vec3(xTopGrooveStart, H - tC, backCenterlineZMm),
+        worldEndCenter: vec3(xTopGrooveEnd, H - tC, backCenterlineZMm),
+        grooveWidthMm: backCutWidthZMm,
+        grooveDepthMm: backCutDepthMm,
+        face: 'Horní',
+        note: grooveLabel,
+      });
+      groovedTopTarget.cncOperations.push(topGroove);
+      cncOperations.push(topGroove);
+    }
+  }
+
+  // 6. Plinth boards / rails (Soklová lišta for 'nozky', optional plinth rails for 'boky-na-zem')
+  if (hPlinth > 0 && cabinet.plinth.includeFrontPlinthBoard) {
+    const isInsetBetweenSides = cabinet.baseMode === 'boky-na-zem' && bottomMode === 'vložené';
+    const xSoklMin = isInsetBetweenSides ? tC : 0;
+    const xSoklMax = isInsetBetweenSides ? W - tC : W;
+    const soklWidth = roundMm(xSoklMax - xSoklMin);
+    const zFrontFace = roundMm(D - Math.max(0, cabinet.plinth.frontRecessMm));
+    const sideEndEdge: EdgeBandingThicknessMm = isInsetBetweenSides ? 0 : edgeDefaults.frontMm;
+
+    const soklPredni = instantiatePanel({
+      cabinet,
+      panelKey: cabinet.baseMode === 'nozky' ? 'sokl' : 'sokl-predni',
+      role: 'sokl',
+      name: cabinet.baseMode === 'nozky' ? 'Soklová lišta' : 'Sokl přední',
+      material: carcassMaterial,
+      baseOrigin: vec3(xSoklMin, hPlinth, zFrontFace),
+      axisU: WORLD_POS_X,
+      spanU: soklWidth,
+      axisV: WORLD_NEG_Y,
+      spanV: hPlinth,
+      exposure: {
+        frontEdge: 0, // top edge butts underneath Dno
+        rearEdge: edgeDefaults.rearExposedMm, // bottom edge facing floor
+        positiveSecondaryEdge: sideEndEdge,
+        negativeSecondaryEdge: sideEndEdge,
+        primaryFrontNormal: WORLD_POS_Y,
+        primaryRearNormal: WORLD_NEG_Y,
+        positiveSecondaryNormal: WORLD_NEG_X,
+        negativeSecondaryNormal: WORLD_POS_X,
+      },
+    });
+    panels.push(soklPredni);
+  }
+
+  if (
+    cabinet.baseMode === 'boky-na-zem' &&
+    hPlinth > 0 &&
+    cabinet.plinth.includeRearPlinthRail
+  ) {
+    const isInsetBetweenSides = bottomMode === 'vložené';
+    const xSoklMin = isInsetBetweenSides ? tC : 0;
+    const xSoklMax = isInsetBetweenSides ? W - tC : W;
+    const soklWidth = roundMm(xSoklMax - xSoklMin);
+    const rearRecess = Math.max(0, cabinet.plinth.rearRecessMm ?? 50);
+    const zRearRailFront = roundMm(zCarcassRear + rearRecess + tC);
+    const sideEndEdge: EdgeBandingThicknessMm = isInsetBetweenSides ? 0 : edgeDefaults.rearExposedMm;
+
+    const soklZadni = instantiatePanel({
+      cabinet,
+      panelKey: 'sokl-zadni',
+      role: 'sokl',
+      name: 'Sokl zadní',
+      material: carcassMaterial,
+      baseOrigin: vec3(xSoklMin, hPlinth, zRearRailFront),
+      axisU: WORLD_POS_X,
+      spanU: soklWidth,
+      axisV: WORLD_NEG_Y,
+      spanV: hPlinth,
+      exposure: {
+        frontEdge: 0,
+        rearEdge: edgeDefaults.rearExposedMm,
+        positiveSecondaryEdge: sideEndEdge,
+        negativeSecondaryEdge: sideEndEdge,
+        primaryFrontNormal: WORLD_POS_Y,
+        primaryRearNormal: WORLD_NEG_Y,
+        positiveSecondaryNormal: WORLD_NEG_X,
+        negativeSecondaryNormal: WORLD_POS_X,
+      },
+    });
+    panels.push(soklZadni);
+  }
+
+  return {
+    panels,
+    cncOperations,
+    geometry: {
+      outerWidthMm: W,
+      outerHeightMm: H,
+      outerDepthMm: D,
+      plinthHeightMm: hPlinth,
+      carcassRearZMm: zCarcassRear,
+      bottomMode,
+      topHasBackGroove,
+      hasBackGrooveOrRabbet,
+      backCutWidthZMm,
+      backCutDepthMm,
+      backCenterlineZMm,
+    },
+  };
+}
