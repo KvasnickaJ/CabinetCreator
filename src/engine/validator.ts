@@ -25,7 +25,11 @@ export type ValidationIssueCode =
   | 'GROOVE_TOO_DEEP'
   | 'OVERLAPPING_HOLES'
   | 'GROOVE_HOLE_COLLISION'
-  | 'BACK_THICKER_THAN_GROOVE';
+  | 'BACK_THICKER_THAN_GROOVE'
+  | 'HINGE_SHELF_COLLISION'
+  | 'DRAWER_SLIDE_NO_FIT'
+  | 'DRAWER_HEIGHT_TOO_TALL'
+  | 'DRAWER_BOARD_NOT_16MM';
 
 export interface ValidationIssue {
   code: ValidationIssueCode;

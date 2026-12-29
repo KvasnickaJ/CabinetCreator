@@ -1,15 +1,32 @@
 import type {
   BackConstructionParams,
+  DrawerSystemKind,
   HardwareItem,
   HardwareProfile,
   JoineryConfig,
   PlinthConfig,
+  StrongBoxSideHeightMm,
 } from '../types/cabinet';
 
 export const DEFAULT_DOWEL_EDGE_DEPTH_MM = 29;
 export const DEFAULT_FACE_DOWEL_DEPTH_MM = 12;
 export const DEFAULT_JOINT_EDGE_OFFSET_MM = 50;
 export const DEFAULT_MIDDLE_JOINT_THRESHOLD_MM = 500;
+export const DEFAULT_HINGE_CUP_DIAMETER_MM = 35;
+export const DEFAULT_HINGE_CUP_DEPTH_MM = 12.5;
+export const DEFAULT_HINGE_CUP_EDGE_DISTANCE_MM = 21.5;
+export const DEFAULT_HINGE_PLATE_SETBACK_MM = 37;
+export const DEFAULT_HINGE_PLATE_HOLE_DIAMETER_MM = 5;
+export const DEFAULT_HINGE_PLATE_HOLE_DEPTH_MM = 11;
+export const DEFAULT_HINGE_EDGE_OFFSET_MM = 100;
+export const DEFAULT_DRAWER_MATERIAL_ID = 32; // DTDL 16 Egger W960 SM Bílá
+export const DEFAULT_DRAWER_SYSTEM: DrawerSystemKind = 'strongbox';
+
+export const DEFAULT_STRONGBOX_BACK_HEIGHTS_MM: Record<StrongBoxSideHeightMm, number> = {
+  86: 68,
+  140: 122,
+  204: 186,
+};
 
 export const DEFAULT_HARDWARE_CODES = {
   camBolt: 'M0901956',
@@ -23,8 +40,11 @@ export const DEFAULT_HARDWARE_CODES = {
   hingeOverlay: 'M0900296',
   hingeHalfOverlay: 'M0900136',
   hingeInset: 'M0900275',
+  hingeEntry: 'M0900565',
   hingePlateH0: 'M0900297',
   hingePlateH2: 'M0900272',
+  hingeCupCap: 'M0900298',
+  hingeArmCap: 'M0900299',
 } as const;
 
 export const PLINTH_LEG_HEIGHT_BY_CODE: Record<'M0901147' | 'M0901757' | 'M0901148', number> = {
@@ -37,6 +57,28 @@ export const PLINTH_CLIP_LABELS: Record<'M0901149' | 'M0901150', string> = {
   M0901149: 'Příchytka soklu šroubovací (M0901149)',
   M0901150: 'Příchytka soklu nasouvací (M0901150)',
 };
+
+const SHARED_FRONTS_PROFILE_DEFAULTS = {
+  hingeOverlayCode: DEFAULT_HARDWARE_CODES.hingeOverlay,
+  hingeHalfOverlayCode: DEFAULT_HARDWARE_CODES.hingeHalfOverlay,
+  hingeInsetCode: DEFAULT_HARDWARE_CODES.hingeInset,
+  hingeEntryCode: DEFAULT_HARDWARE_CODES.hingeEntry,
+  hingePlateH0Code: DEFAULT_HARDWARE_CODES.hingePlateH0,
+  hingePlateH2Code: DEFAULT_HARDWARE_CODES.hingePlateH2,
+  hingeCupCapCode: DEFAULT_HARDWARE_CODES.hingeCupCap,
+  hingeArmCapCode: DEFAULT_HARDWARE_CODES.hingeArmCap,
+  includeHingeCaps: false,
+  hingeCupDiameterMm: DEFAULT_HINGE_CUP_DIAMETER_MM,
+  hingeCupDepthMm: DEFAULT_HINGE_CUP_DEPTH_MM,
+  hingeCupEdgeDistanceMm: DEFAULT_HINGE_CUP_EDGE_DISTANCE_MM,
+  hingePlateSetbackMm: DEFAULT_HINGE_PLATE_SETBACK_MM,
+  hingePlateHoleDiameterMm: DEFAULT_HINGE_PLATE_HOLE_DIAMETER_MM,
+  hingePlateHoleDepthMm: DEFAULT_HINGE_PLATE_HOLE_DEPTH_MM,
+  hingeEdgeOffsetMm: DEFAULT_HINGE_EDGE_OFFSET_MM,
+  defaultDrawerSystem: DEFAULT_DRAWER_SYSTEM,
+  defaultDrawerMaterialId: DEFAULT_DRAWER_MATERIAL_ID,
+  strongBoxBackHeightsMm: { ...DEFAULT_STRONGBOX_BACK_HEIGHTS_MM },
+} as const;
 
 export const DEFAULT_HARDWARE_PROFILES: HardwareProfile[] = [
   {
@@ -64,6 +106,7 @@ export const DEFAULT_HARDWARE_PROFILES: HardwareProfile[] = [
     shelfPinHoleDiameterMm: 5,
     shelfPinHoleDepthMm: 10,
     sharedDividerPinMode: 'shallow-8mm',
+    ...SHARED_FRONTS_PROFILE_DEFAULTS,
   },
   {
     id: 'standard-120-slide',
@@ -90,6 +133,7 @@ export const DEFAULT_HARDWARE_PROFILES: HardwareProfile[] = [
     shelfPinHoleDiameterMm: 5,
     shelfPinHoleDepthMm: 10,
     sharedDividerPinMode: 'shallow-8mm',
+    ...SHARED_FRONTS_PROFILE_DEFAULTS,
   },
   {
     id: 'standard-150-screw',
@@ -116,6 +160,7 @@ export const DEFAULT_HARDWARE_PROFILES: HardwareProfile[] = [
     shelfPinHoleDiameterMm: 5,
     shelfPinHoleDepthMm: 10,
     sharedDividerPinMode: 'shallow-8mm',
+    ...SHARED_FRONTS_PROFILE_DEFAULTS,
   },
 ];
 
@@ -184,6 +229,14 @@ export interface ResolvedProfileHardware {
   plinthLeg?: HardwareItem;
   plinthClip?: HardwareItem;
   shelfPin?: HardwareItem;
+  hingeOverlay?: HardwareItem;
+  hingeHalfOverlay?: HardwareItem;
+  hingeInset?: HardwareItem;
+  hingeEntry?: HardwareItem;
+  hingePlateH0?: HardwareItem;
+  hingePlateH2?: HardwareItem;
+  hingeCupCap?: HardwareItem;
+  hingeArmCap?: HardwareItem;
 }
 
 export function resolveProfileHardwareItems(
@@ -199,5 +252,13 @@ export function resolveProfileHardwareItems(
     plinthLeg: byCode.get(profile.defaultLegCode),
     plinthClip: byCode.get(profile.defaultClipCode),
     shelfPin: byCode.get(profile.shelfPinCode),
+    hingeOverlay: byCode.get(profile.hingeOverlayCode),
+    hingeHalfOverlay: byCode.get(profile.hingeHalfOverlayCode),
+    hingeInset: byCode.get(profile.hingeInsetCode),
+    hingeEntry: byCode.get(profile.hingeEntryCode),
+    hingePlateH0: byCode.get(profile.hingePlateH0Code),
+    hingePlateH2: byCode.get(profile.hingePlateH2Code),
+    hingeCupCap: byCode.get(profile.hingeCupCapCode),
+    hingeArmCap: byCode.get(profile.hingeArmCapCode),
   };
 }

@@ -107,6 +107,8 @@ export type CabinetPartRole =
   | 'police'
   | 'dvirka'
   | 'celo-zasuvky'
+  | 'dno-zasuvky'
+  | 'zada-zasuvky'
   | 'sokl';
 
 export interface BackConstructionParams {
@@ -260,6 +262,8 @@ export interface LayoutZoneNode {
   kind: 'zone';
   shelves: ZoneShelfItem[];
   system32?: System32Config;
+  /** Optional door or drawer front configuration attached to this leaf zone. */
+  front?: ZoneFrontConfig;
   label?: string;
 }
 
@@ -295,6 +299,98 @@ export type LayoutNode =
 export type DoorMountType = 'naložená' | 'polonaložená' | 'vložená';
 
 export type DoorOpeningSide = 'levá' | 'pravá' | 'dvoukřídlá';
+
+export interface FourSideOverlay {
+  top: DoorMountType;
+  bottom: DoorMountType;
+  left: DoorMountType;
+  right: DoorMountType;
+}
+
+export type HandleOrientation = 'svisle' | 'vodorovne';
+
+export type HandlePositionPreset = 'horni-roh' | 'dolni-roh' | 'stred-hrany' | 'stred';
+
+export interface HandlePlacement {
+  /** Hardware SKU from hardware.json ('Úchytky a madla', e.g., 'M0901623', 'M0900613', 'M0901413') or null for none. */
+  handleCode: string | null;
+  /** Orientation of two-hole bar handles (ignored for single-hole knobs). */
+  orientation?: HandleOrientation;
+  /** Placement preset on the door or drawer front face. */
+  position?: HandlePositionPreset;
+  /** Horizontal offset from the opening (non-hinged) edge in mm (default 40 mm). */
+  edgeOffsetXMm?: number;
+  /** Vertical offset from top or bottom edge in mm for corner presets (default 50 mm). */
+  edgeOffsetYMm?: number;
+}
+
+export interface ZoneDoorConfig {
+  kind: 'doors';
+  /** 'levá' (hinged left), 'pravá' (hinged right), or 'dvoukřídlá' (double doors hinged on outer sides). */
+  openingSide: DoorOpeningSide;
+  /** Independent 4-side overlay modes ('naložená' | 'polonaložená' | 'vložená'). */
+  overlays: FourSideOverlay;
+  /** Reveal gap in mm around perimeter edges and between double-door leaves (default 2 mm). */
+  gapMm?: number;
+  /** Optional hinge SKU override (e.g. 'M0900565' Entry slide-on). Auto-selected from hinged-side overlay when omitted. */
+  hingeCode?: string;
+  /** Optional mounting plate SKU override ('M0900297' H0 or 'M0900272' H2). Auto-selected when omitted. */
+  mountingPlateCode?: string;
+  /** Optional explicit hinge count per door leaf (auto-computed from door height when omitted). */
+  hingeCount?: number;
+  /** Include hinge cup & arm caps (M0900298 + M0900299) in BOM (defaults to profile.includeHingeCaps). */
+  includeHingeCaps?: boolean;
+  /** Optional handle configuration. */
+  handle?: HandlePlacement;
+  /** Optional material override ID for this zone's doors (defaults to cabinet.frontMaterialId). */
+  materialId?: number;
+}
+
+export type DrawerSystemKind = 'strongbox' | 'strongroll';
+
+export type StrongBoxSideHeightMm = 86 | 140 | 204;
+
+export type StrongRollSideHeightMm = 54 | 86 | 118 | 150;
+
+export type DrawerSideHeightMm = StrongBoxSideHeightMm | StrongRollSideHeightMm;
+
+export interface ZoneDrawerItem {
+  id: string;
+  /** Proportional weight ('ratio') or fixed outer front height in mm ('fixed-mm'). */
+  heightValue: number;
+  /** Metal drawer side height H in mm (StrongBox: 86 | 140 | 204; StrongRoll: 54 | 86 | 118 | 150). */
+  sideHeightMm: DrawerSideHeightMm;
+  /** Optional explicit nominal slide length NL in mm (300–550); defaults to auto-deepest catalog fit. */
+  nominalLengthMm?: number;
+  /** Optional explicit catalog slide SKU override (e.g. 'M0900021', 'M0900516'). */
+  slideCode?: string;
+  /** Optional handle override for this individual drawer front. */
+  handle?: HandlePlacement;
+  /** Optional user-facing label. */
+  label?: string;
+}
+
+export interface ZoneDrawersConfig {
+  kind: 'drawers';
+  /** Démos Trade catalog drawer system: 'strongbox' (16 mm DTDL) or 'strongroll' (roller metal side). */
+  system: DrawerSystemKind;
+  /** Independent 4-side perimeter overlay modes for the outer drawer front stack. */
+  overlays: FourSideOverlay;
+  /** Reveal gap in mm around perimeter edges and vertically between stacked drawer fronts (default 2 mm). */
+  gapMm?: number;
+  /** Height distribution mode across drawer fronts ('ratio' default, or 'fixed-mm'). */
+  sizingMode?: SplitSizingMode;
+  /** Ordered bottom-to-top list of 1..N drawers in this zone. */
+  items: ZoneDrawerItem[];
+  /** Default handle configuration for drawer fronts in this zone unless overridden per drawer item. */
+  handle?: HandlePlacement;
+  /** Optional material override ID for outer Čelo zásuvky (defaults to cabinet.frontMaterialId). */
+  frontMaterialId?: number;
+  /** Optional material override ID for Dno zásuvky & Záda zásuvky (defaults to cabinet.drawerMaterialId or 16 mm DTDL). */
+  drawerMaterialId?: number;
+}
+
+export type ZoneFrontConfig = ZoneDoorConfig | ZoneDrawersConfig;
 
 export interface DoorConfig {
   enabled: boolean;
@@ -337,6 +433,25 @@ export interface HardwareProfile {
   shelfPinHoleDiameterMm: number;
   shelfPinHoleDepthMm: number;
   sharedDividerPinMode: SharedDividerPinMode;
+  hingeOverlayCode: string;
+  hingeHalfOverlayCode: string;
+  hingeInsetCode: string;
+  hingeEntryCode: string;
+  hingePlateH0Code: string;
+  hingePlateH2Code: string;
+  hingeCupCapCode: string;
+  hingeArmCapCode: string;
+  includeHingeCaps: boolean;
+  hingeCupDiameterMm: number;
+  hingeCupDepthMm: number;
+  hingeCupEdgeDistanceMm: number;
+  hingePlateSetbackMm: number;
+  hingePlateHoleDiameterMm: number;
+  hingePlateHoleDepthMm: number;
+  hingeEdgeOffsetMm: number;
+  defaultDrawerSystem: DrawerSystemKind;
+  defaultDrawerMaterialId: number;
+  strongBoxBackHeightsMm: Record<StrongBoxSideHeightMm, number>;
 }
 
 export interface CabinetConfig {
@@ -349,6 +464,8 @@ export interface CabinetConfig {
   carcassMaterialId: number;
   frontMaterialId: number;
   backMaterialId: number;
+  /** Optional 16 mm DTDL material ID for Dno zásuvky & Záda zásuvky (defaults to profile.defaultDrawerMaterialId = 32). */
+  drawerMaterialId?: number;
   baseMode: BaseMode;
   bottomMode?: BottomMode;
   plinth: PlinthConfig;

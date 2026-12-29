@@ -70,6 +70,39 @@ import {
   worldToLocal,
 } from './cnc';
 import {
+  addDrawerToZone,
+  buildZoneFronts,
+  type BuildZoneFrontsParams,
+  computeEdgeOverlayExtensionMm,
+  computeHingeCountForHeight,
+  createDefaultFourSideOverlay,
+  createDefaultZoneDoorConfig,
+  createDefaultZoneDrawersConfig,
+  DEFAULT_DRAWER_BACK_TOP_ABS_MM,
+  DEFAULT_FRONT_ABS_MM,
+  DEFAULT_FRONT_BUFFER_Z_MM,
+  DEFAULT_FRONT_GAP_MM,
+  DRAWER_DEPTH_CLEARANCE_MM,
+  DRAWER_TOP_BOTTOM_CLEARANCE_MM,
+  type DrawerSlideOption,
+  type FrontDrawerSlideVisual,
+  type FrontHandleVisual,
+  type FrontHingeVisual,
+  type FrontsBuildResult,
+  type FrontVisualsSummary,
+  getAvailableDrawerLengths,
+  getAvailableDrawerSideHeights,
+  listDrawerSlideOptions,
+  listHandleOptions,
+  listHingeOptions,
+  removeDrawerFromZone,
+  selectBestDrawerSlide,
+  setZoneFront,
+  updateDrawerInZone,
+  updateZoneDoorConfig,
+  updateZoneDrawersConfig,
+} from './fronts';
+import {
   addShelfToZone,
   buildInteriorLayout,
   type BuildInteriorParams,
@@ -117,13 +150,17 @@ export interface CabinetCalculationResult {
   cabinet: CabinetConfig;
   quantity: number;
   carcassMaterial: MaterialItem;
+  frontMaterial: MaterialItem;
   backMaterial: MaterialItem;
+  drawerMaterial: MaterialItem;
   hardwareProfile: HardwareProfile;
   panels: CalculatedPanel[];
   cncOperations: CncOperation[];
   matingPairs: MatingHolePair3D[];
   hardwareCounts: JoineryHardwareCounts;
   shelfPinCountsByCode: Record<string, number>;
+  frontHardwareCountsByCode: Record<string, number>;
+  frontVisuals: FrontVisualsSummary;
   zones: CalculatedZone[];
   geometry: CarcassGeometrySummary;
   validation: ValidationResult;
@@ -193,9 +230,17 @@ export function calculateCabinet(
   const profiles = catalog.profiles ?? DEFAULT_HARDWARE_PROFILES;
 
   const carcassMaterial = resolveMaterialById(cabinet.carcassMaterialId, materials);
+  const frontMaterial =
+    materials.find((item) => item.id === cabinet.frontMaterialId) ?? carcassMaterial;
   const effectiveBackMatId = cabinet.back.materialId || cabinet.backMaterialId;
   const backMaterial = resolveMaterialById(effectiveBackMatId, materials);
   const hardwareProfile = resolveHardwareProfile(cabinet, profiles, projectDefaultProfileId);
+  const drawerMaterial =
+    cabinet.drawerMaterialId !== undefined
+      ? resolveMaterialById(cabinet.drawerMaterialId, materials)
+      : (materials.find((item) => item.id === hardwareProfile.defaultDrawerMaterialId) ??
+        materials.find((item) => item.thicknessMm === 16 && item.available) ??
+        carcassMaterial);
 
   const carcassResult = buildCarcassPanels(cabinet, carcassMaterial, backMaterial);
   const joineryResult = buildCarcassJoinery({
@@ -212,11 +257,25 @@ export function calculateCabinet(
     profile: hardwareProfile,
   });
 
-  const allPanels = [...carcassResult.panels, ...interiorResult.panels];
+  const existingPanels = [...carcassResult.panels, ...interiorResult.panels];
+  const frontsResult = buildZoneFronts({
+    cabinet,
+    zones: interiorResult.zones,
+    existingPanels,
+    carcassMaterial,
+    frontMaterial,
+    drawerMaterial,
+    materialsCatalog: materials,
+    hardwareCatalog: hardware,
+    profile: hardwareProfile,
+  });
+
+  const allPanels = [...existingPanels, ...frontsResult.panels];
   const allCncOperations = [
     ...carcassResult.cncOperations,
     ...joineryResult.operations,
     ...interiorResult.cncOperations,
+    ...frontsResult.cncOperations,
   ];
   const allMatingPairs = [...joineryResult.matingPairs, ...interiorResult.matingPairs];
   const combinedHardwareCounts = mergeJoineryHardwareCounts(
@@ -229,7 +288,7 @@ export function calculateCabinet(
     panels: allPanels,
     cncOperations: allCncOperations,
     backThicknessMm: backMaterial.thicknessMm,
-    extraIssues: interiorResult.issues,
+    extraIssues: [...interiorResult.issues, ...frontsResult.issues],
   });
 
   const quantity = Math.max(1, cabinet.quantity);
@@ -240,6 +299,7 @@ export function calculateCabinet(
     profile: hardwareProfile,
     joineryCounts: combinedHardwareCounts,
     shelfPinCountsByCode: interiorResult.shelfPinCountsByCode,
+    frontHardwareCountsByCode: frontsResult.hardwareCountsByCode,
   };
   const bom = buildProjectBom([contribution], materials, hardware);
 
@@ -247,13 +307,17 @@ export function calculateCabinet(
     cabinet,
     quantity,
     carcassMaterial,
+    frontMaterial,
     backMaterial,
+    drawerMaterial,
     hardwareProfile,
     panels: allPanels,
     cncOperations: allCncOperations,
     matingPairs: allMatingPairs,
     hardwareCounts: combinedHardwareCounts,
     shelfPinCountsByCode: interiorResult.shelfPinCountsByCode,
+    frontHardwareCountsByCode: frontsResult.hardwareCountsByCode,
+    frontVisuals: frontsResult.visuals,
     zones: interiorResult.zones,
     geometry: carcassResult.geometry,
     validation,
@@ -286,6 +350,7 @@ export function calculateProject(
     profile: res.hardwareProfile,
     joineryCounts: res.hardwareCounts,
     shelfPinCountsByCode: res.shelfPinCountsByCode,
+    frontHardwareCountsByCode: res.frontHardwareCountsByCode,
   }));
 
   const cutList = mergeCutList(contributions);
@@ -314,32 +379,50 @@ export function calculateProject(
 }
 
 export {
+  addDrawerToZone,
   addShelfToZone,
   addVec,
   buildCarcassJoinery,
   buildCarcassPanels,
   buildInteriorLayout,
   buildProjectBom,
+  buildZoneFronts,
   computeCabinetLegAndClipCounts,
+  computeEdgeOverlayExtensionMm,
+  computeHingeCountForHeight,
   computePanelWorldBox3D,
   computeSeamStationsZ,
+  createDefaultFourSideOverlay,
+  createDefaultZoneDoorConfig,
+  createDefaultZoneDrawersConfig,
   createEmptyInteriorZone,
   createEmptyJoineryHardwareCounts,
   createGrooveOperation,
   createPanelFrame3D,
   crossVec,
   CZECH_VAT_RATE,
+  DEFAULT_DRAWER_BACK_TOP_ABS_MM,
+  DEFAULT_FRONT_ABS_MM,
+  DEFAULT_FRONT_BUFFER_Z_MM,
+  DEFAULT_FRONT_GAP_MM,
   DEFAULT_SHEET_WASTE_FACTOR,
   distVec,
   dotVec,
+  DRAWER_DEPTH_CLEARANCE_MM,
+  DRAWER_TOP_BOTTOM_CLEARANCE_MM,
   EDGE_BANDING_TRIM_ALLOWANCE_PER_RUN_MM,
   faceCoordsToHorni,
   findLayoutNodeById,
+  getAvailableDrawerLengths,
+  getAvailableDrawerSideHeights,
   getEdgeInwardAxisWorld,
   getEdgeOutwardNormalWorld,
   getGrooveLocalBounds3D,
   horniCoordsToFace,
   horniToSpodni,
+  listDrawerSlideOptions,
+  listHandleOptions,
+  listHingeOptions,
   localToWorld,
   mergeCutList,
   mergeJoineryHardwareCounts,
@@ -352,19 +435,25 @@ export {
   projectWorldEdgeHole,
   projectWorldFaceHole,
   projectWorldGroove,
+  removeDrawerFromZone,
   removeShelfFromZone,
   removeSplitNode,
   resolveEdgeFromInwardDir,
   resolveMatingFaceOnPanel,
   roundMm,
   scaleVec,
+  selectBestDrawerSlide,
+  setZoneFront,
   shouldRotateForLibovolne,
   splitZoneNode,
   spodniToHorni,
   subVec,
   updateDividerJointOverride,
+  updateDrawerInZone,
   updateShelfInZone,
   updateSplitSizes,
+  updateZoneDoorConfig,
+  updateZoneDrawersConfig,
   updateZoneSystem32,
   validateCabinet,
   vec3,
@@ -375,12 +464,19 @@ export type {
   BomTotals,
   Box3D,
   BuildInteriorParams,
+  BuildZoneFrontsParams,
   CabinetBomContribution,
   CalculatedPanel,
   CalculatedZone,
   CarcassBuildResult,
   CarcassGeometrySummary,
+  DrawerSlideOption,
   EdgeBandingBomLine,
+  FrontDrawerSlideVisual,
+  FrontHandleVisual,
+  FrontHingeVisual,
+  FrontsBuildResult,
+  FrontVisualsSummary,
   HardwareBomLine,
   InteriorBuildResult,
   JoineryBuildResult,

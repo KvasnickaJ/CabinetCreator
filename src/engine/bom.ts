@@ -112,6 +112,8 @@ export interface CabinetBomContribution {
   joineryCounts: JoineryHardwareCounts;
   /** Optional shelf-pin SKU quantities for a single cabinet instance (e.g. { M0100121: 8 }). */
   shelfPinCountsByCode?: Record<string, number>;
+  /** Optional front hardware SKU quantities for a single cabinet instance (hinges, plates, caps, slides, handles). */
+  frontHardwareCountsByCode?: Record<string, number>;
 }
 
 function roundCurrency(value: number): number {
@@ -263,6 +265,13 @@ export function buildProjectBom(
     if (contrib.shelfPinCountsByCode) {
       for (const [pinCode, pinQty] of Object.entries(contrib.shelfPinCountsByCode)) {
         addHardwareQty(pinCode, pinQty * cabQty);
+      }
+    }
+
+    // Hardware from doors & drawers (hinges, mounting plates, optional caps, drawer slides, handles)
+    if (contrib.frontHardwareCountsByCode) {
+      for (const [frontHwCode, frontHwQty] of Object.entries(contrib.frontHardwareCountsByCode)) {
+        addHardwareQty(frontHwCode, frontHwQty * cabQty);
       }
     }
 

@@ -7,15 +7,15 @@
   "domain": "software",
   "est_budget_hours": 72,
   "prompt_for_telemetry": false,
-  "generated_at": "2026-12-29T22:26:02Z",
+  "generated_at": "2026-12-29T22:36:35Z",
   "summary": {
     "total_parts": 7,
-    "passed_parts": 5,
+    "passed_parts": 6,
     "awaiting_human_parts": 0,
     "total_est_human_hours": 72,
-    "passed_est_human_hours": 50,
+    "passed_est_human_hours": 58,
     "unplanned_reserved_hours": 8,
-    "progress_pct": 69.44,
+    "progress_pct": 80.56,
     "plan_state": "staged",
     "is_staged": true,
     "has_subplans": false,
@@ -266,12 +266,27 @@
         "part-05"
       ],
       "est_human_hours": 8,
-      "status": "pending",
-      "branch": null,
-      "handover_ids": [],
-      "verified_cmd": null,
-      "updated_at": null,
-      "attempts": [],
+      "status": "passed",
+      "branch": "feat/cabinet-configurator",
+      "handover_ids": [
+        "HO-P06-to-P07-fronts-api"
+      ],
+      "verified_cmd": "npm run typecheck && npm run lint && npm test",
+      "updated_at": "2026-12-29T22:36:08Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "passed",
+          "ai_credits": null,
+          "tokens_in": null,
+          "tokens_out": null,
+          "tokens_total": null,
+          "ai_minutes": null,
+          "human_minutes": null,
+          "note": "Implemented pure fronts engine (4-side doors/hinges and StrongBox/StrongRoll drawers), validator diagnostics, BOM aggregation, and Vitest suite.",
+          "timestamp": "2026-12-29T22:36:08Z"
+        }
+      ],
       "totals": {
         "ai_credits": null,
         "tokens_in": null,
