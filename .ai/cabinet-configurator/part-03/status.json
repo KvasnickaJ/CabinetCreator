@@ -8,11 +8,11 @@
     "part-02"
   ],
   "est_human_hours": 12,
-  "status": "needs_amendment",
+  "status": "pending",
   "branch": "feat/cabinet-configurator",
   "handover_ids": [],
   "verified_cmd": null,
-  "updated_at": "2026-12-29T15:49:41Z",
+  "updated_at": "2026-12-29T15:53:05Z",
   "attempts": [
     {
       "attempt": 1,

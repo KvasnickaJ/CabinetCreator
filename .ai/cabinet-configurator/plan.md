@@ -33,7 +33,7 @@
 | :--- | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
 | `part-01` | Catalog parser (`scripts/parse-catalog.mjs` -> `src/data/materials.json` & `hardware.json`) + React/TS/Vite/Tailwind/Vitest/ESLint scaffold + core domain types & hardware profiles + initial catalog view | `Balanced` - `Medium` | `6` | `8.33%` | None | None | No |
 | `part-02` | Pure TypeScript engine (`src/engine/`): multi-cabinet carcass, base/top/back/rabbet geometry, `Horní`/`Spodní` CNC transforms, `Kolík` installed vs separate (`29 mm`), collision validator & Vitest suite | `Heavy` - `Max` | `14` | `19.44%` | `part-01` | `src/types/cabinet.ts`, `src/data/hardwareProfiles.ts` | `Yes -> part-03` |
-| `part-03` | Barebone Czech UI: multi-cabinet manager, carcass/material/profile configurator, panel grain & edge overrides, 2D front+side elevation, `truhlarske-prirezy.cz` CNC SVG viewer, cut/CNC copy tables, hardware BOM + `m²` estimate, `localStorage` & JSON import/export | `Balanced` - `Medium` | `12` | `16.67%` | `part-02` | `src/App.tsx`, `src/index.css` | No |
+| `part-03` | Barebone Czech UI: multi-cabinet manager, carcass/material/profile configurator, panel grain & edge overrides, 2D front+side elevation, `truhlarske-prirezy.cz` CNC SVG viewer, cut/CNC copy tables, hardware BOM + `m²` estimate, `localStorage` & JSON import/export | `Balanced` - `Medium` | `12` | `16.67%` | `part-02` | `src/App.tsx`, `src/index.css`, `src/data/__tests__/catalog.test.ts` | No |
 
 ## Reserved Future Staged Features (`40h` / `55.56%` Unplanned Budget — Append via Mode 1 Later)
 - **Stage 2 — Internal Layout:** Recursive 2D split tree, vertical dividers, fixed shelves (`18 mm` opposing-side collision stagger), adjustable shelves + System 32 pin rows.
@@ -41,4 +41,4 @@
 - **Stage 4 — Order Entry Polish & Print:** Persistent `"Zadáno"` checkboxes per panel/CNC operation, BOM refinements, and clean `@media print` workshop sheets.
 
 ## Amended / Appended Parts Log
-- None yet
+- `2026-12-29` (`UPSTREAM_FIX-P03-catalog-app-test`): Added `src/data/__tests__/catalog.test.ts` to `part-03` `Prior-Part Files Touched` so `part-03` can remove the superseded Part 01 `<App />` placeholder UI test (`Czech catalog verification App`) while keeping all 6 catalog/profile tests intact; absorbed fix brief and reset `part-03` to `pending`.

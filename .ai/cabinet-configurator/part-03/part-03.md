@@ -36,6 +36,7 @@
 - **Prior-Part Files Touched (Planned Wiring Only):**
   - `src/App.tsx` (wire multi-cabinet workspace, tabs, previews, and persistence)
   - `src/index.css` (add clean layout/SVG styling utilities if needed)
+  - `src/data/__tests__/catalog.test.ts` (remove obsolete Part 01 `Czech catalog verification App` placeholder UI test and unused App/RTL imports now superseded by `src/__tests__/app.test.tsx`, preserving all 6 catalog/profile data tests)
 - **Read-Only Reference Files:**
   - `src/types/cabinet.ts`
   - `src/data/hardwareProfiles.ts`
