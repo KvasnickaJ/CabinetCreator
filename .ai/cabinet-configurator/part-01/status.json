@@ -6,12 +6,25 @@
   "effort": "Medium",
   "depends_on": [],
   "est_human_hours": 6,
-  "status": "pending",
-  "branch": null,
+  "status": "passed",
+  "branch": "feat/cabinet-configurator",
   "handover_ids": [],
-  "verified_cmd": null,
-  "updated_at": null,
-  "attempts": [],
+  "verified_cmd": "node scripts/parse-catalog.mjs && npm run typecheck && npm run lint && npm test && npm run build",
+  "updated_at": "2026-12-29T14:23:18Z",
+  "attempts": [
+    {
+      "attempt": 1,
+      "outcome": "passed",
+      "ai_credits": null,
+      "tokens_in": null,
+      "tokens_out": null,
+      "tokens_total": null,
+      "ai_minutes": null,
+      "human_minutes": null,
+      "note": "Catalog parser (528 materials, 70 hardware), Vite/React/TS/Tailwind/Vitest/ESLint scaffold, domain types, hardware profiles, and Czech verification UI",
+      "timestamp": "2026-12-29T14:23:18Z"
+    }
+  ],
   "totals": {
     "ai_credits": null,
     "tokens_in": null,

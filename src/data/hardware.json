@@ -1,0 +1,1038 @@
+[
+  {
+    "id": 36,
+    "code": "M0900159",
+    "name": "Kolečko s plotničkou a brzdou 75 mm, plast šedá",
+    "category": "Kolečka",
+    "priceExclVat": 48.8,
+    "unit": "ks",
+    "stockQty": 2,
+    "description": "",
+    "specs": {
+      "diameterMm": 75
+    }
+  },
+  {
+    "id": 35,
+    "code": "M0900338",
+    "name": "Kolečko Strong s plotničkou, plast černá",
+    "category": "Kolečka",
+    "priceExclVat": 11.2,
+    "unit": "ks",
+    "stockQty": 60,
+    "description": "",
+    "specs": {}
+  },
+  {
+    "id": 25,
+    "code": "M0700244",
+    "name": "Kluzák narážecí, plast bílá",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 0.5,
+    "unit": "ks",
+    "stockQty": 495,
+    "description": "Rozteč vrtání 32 mm",
+    "specs": {
+      "mountingSpacingMm": 32
+    }
+  },
+  {
+    "id": 26,
+    "code": "M0700228",
+    "name": "Kluzák narážecí, plast buk",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 0.6,
+    "unit": "ks",
+    "stockQty": 359,
+    "description": "Rozteč vrtání 32 mm",
+    "specs": {
+      "mountingSpacingMm": 32
+    }
+  },
+  {
+    "id": 27,
+    "code": "M0700311",
+    "name": "Kluzák narážecí, plast černá",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 0.9,
+    "unit": "ks",
+    "stockQty": 421,
+    "description": "Rozteč vrtání 32 mm",
+    "specs": {
+      "mountingSpacingMm": 32
+    }
+  },
+  {
+    "id": 29,
+    "code": "M0902007",
+    "name": "Kluzák s hřebem, 15 mm, filc, Häfele 650.04.159",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 2.7,
+    "unit": "ks",
+    "stockQty": 1046,
+    "description": "",
+    "specs": {
+      "heightMm": 15
+    }
+  },
+  {
+    "id": 28,
+    "code": "M0700138",
+    "name": "Kluzák s rektifikací, 17 mm, plast černá",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 8.8,
+    "unit": "ks",
+    "stockQty": 224,
+    "description": "",
+    "specs": {
+      "heightMm": 17
+    }
+  },
+  {
+    "id": 30,
+    "code": "M0901147",
+    "name": "Noha soklová Strong s rektifikací, 100 mm, plast černá",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 25.3,
+    "unit": "ks",
+    "stockQty": 148,
+    "description": "Nutno dokoupit příchytku soklu šrouboací (M0901149) nebo nasouvací (M0901150)",
+    "specs": {
+      "heightMm": 100,
+      "relatedCodes": [
+        "M0901149",
+        "M0901150"
+      ]
+    }
+  },
+  {
+    "id": 32,
+    "code": "M0901757",
+    "name": "Noha soklová Strong s rektifikací, 120 mm, plast černá",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 26,
+    "unit": "ks",
+    "stockQty": 1,
+    "description": "Nutno dokoupit příchytku soklu šrouboací (M0901149) nebo nasouvací (M0901150)",
+    "specs": {
+      "heightMm": 120,
+      "relatedCodes": [
+        "M0901149",
+        "M0901150"
+      ]
+    }
+  },
+  {
+    "id": 31,
+    "code": "M0901148",
+    "name": "Noha soklová Strong s rektifikací, 150 mm, plast černá",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 26,
+    "unit": "ks",
+    "stockQty": 40,
+    "description": "Nutno dokoupit příchytku soklu šrouboací (M0901149) nebo nasouvací (M0901150)",
+    "specs": {
+      "heightMm": 150,
+      "relatedCodes": [
+        "M0901149",
+        "M0901150"
+      ]
+    }
+  },
+  {
+    "id": 34,
+    "code": "M0901150",
+    "name": "Příchytka soklu nasouvací pro nohu Strong",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 2.6,
+    "unit": "ks",
+    "stockQty": 184,
+    "description": "",
+    "specs": {}
+  },
+  {
+    "id": 33,
+    "code": "M0901149",
+    "name": "Příchytka soklu šroubovací pro nohu Strong",
+    "category": "Nožky a kluzáky",
+    "priceExclVat": 4.4,
+    "unit": "ks",
+    "stockQty": 142,
+    "description": "",
+    "specs": {}
+  },
+  {
+    "id": 41,
+    "code": "M0100121",
+    "name": "Podpěrka police 5/5",
+    "category": "Ostatní",
+    "priceExclVat": 0.3,
+    "unit": "ks",
+    "stockQty": 6684,
+    "description": "",
+    "specs": {}
+  },
+  {
+    "id": 42,
+    "code": "M0100203",
+    "name": "Podpěrka police se zajištěním",
+    "category": "Ostatní",
+    "priceExclVat": 2.2,
+    "unit": "ks",
+    "stockQty": 2224,
+    "description": "Otvor průměr 5 mm",
+    "specs": {
+      "diameterMm": 5
+    }
+  },
+  {
+    "id": 70,
+    "code": "M0900277",
+    "name": "Spojovací šroub pracovní desky Quick Tech 35/64 + protikus",
+    "category": "Ostatní",
+    "priceExclVat": 43.4,
+    "unit": "ks",
+    "stockQty": 15,
+    "description": "Spojovací šroub pracovní desky Quick Tech 35/64 + protikus",
+    "specs": {}
+  },
+  {
+    "id": 3,
+    "code": "M0900298",
+    "name": "Krytka misky pantu Strong",
+    "category": "Panty",
+    "priceExclVat": 0.9,
+    "unit": "ks",
+    "stockQty": 1190,
+    "description": "Vhodná pro pant M0900296.",
+    "specs": {
+      "relatedCodes": [
+        "M0900296"
+      ]
+    }
+  },
+  {
+    "id": 4,
+    "code": "M0900299",
+    "name": "Krytka ramínka pantu Strong",
+    "category": "Panty",
+    "priceExclVat": 0.4,
+    "unit": "ks",
+    "stockQty": 1210,
+    "description": "Vhodná pro pant M0900296.",
+    "specs": {
+      "relatedCodes": [
+        "M0900296"
+      ]
+    }
+  },
+  {
+    "id": 9,
+    "code": "M0900565",
+    "name": "Pant naložený Entry bez tlumení, úhel 110°, vč. podložky H0 s eurošrouby, slide-on",
+    "category": "Panty",
+    "priceExclVat": 10.8,
+    "unit": "ks",
+    "stockQty": 352,
+    "description": "",
+    "specs": {
+      "openingAngleDeg": 110,
+      "mountingPlateHeightMm": 0
+    }
+  },
+  {
+    "id": 1,
+    "code": "M0900296",
+    "name": "Pant naložený Strong s tlumením, úhel 110°, klipový",
+    "category": "Panty",
+    "priceExclVat": 30.5,
+    "unit": "ks",
+    "stockQty": 535,
+    "description": "Neobsahuje podložku. Doporučená podložka M0900297 - H0, eurošroub.\nDále možné přiobjednat krytku misky (M0900298) a krytku ramínka (M0900299).",
+    "specs": {
+      "openingAngleDeg": 110,
+      "relatedCodes": [
+        "M0900297",
+        "M0900298",
+        "M0900299"
+      ]
+    }
+  },
+  {
+    "id": 6,
+    "code": "M0900136",
+    "name": "Pant polonaložený Strong s tlumením, úhel 110°, klipový",
+    "category": "Panty",
+    "priceExclVat": 24.1,
+    "unit": "ks",
+    "stockQty": 417,
+    "description": "Neobsahuje podložku. Doporučená podložka M0900297 - H0, eurošroub.\nDále možné přiobjednat krytku misky (M0900298) a krytku ramínka (M0900299).",
+    "specs": {
+      "openingAngleDeg": 110,
+      "relatedCodes": [
+        "M0900297",
+        "M0900298",
+        "M0900299"
+      ]
+    }
+  },
+  {
+    "id": 7,
+    "code": "M0900275",
+    "name": "Pant vložený Strong s tlumením, úhel 110°, klipový",
+    "category": "Panty",
+    "priceExclVat": 17.9,
+    "unit": "ks",
+    "stockQty": 236,
+    "description": "Neobsahuje podložku. Doporučená podložka M0900272 - H2, eurošroub.\nDále možné přiobjednat krytku misky (M0900298) a krytku ramínka (M0900299).",
+    "specs": {
+      "openingAngleDeg": 110,
+      "relatedCodes": [
+        "M0900272",
+        "M0900298",
+        "M0900299"
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "code": "M0900297",
+    "name": "Podložka pantu Strong H0 eurošroub",
+    "category": "Panty",
+    "priceExclVat": 3.1,
+    "unit": "ks",
+    "stockQty": 511,
+    "description": "Vhodná pro pant M0900296 a M0900136.",
+    "specs": {
+      "mountingPlateHeightMm": 0,
+      "relatedCodes": [
+        "M0900296",
+        "M0900136"
+      ]
+    }
+  },
+  {
+    "id": 8,
+    "code": "M0900272",
+    "name": "Podložka pantu Strong H2 eurošroub",
+    "category": "Panty",
+    "priceExclVat": 2.7,
+    "unit": "ks",
+    "stockQty": 276,
+    "description": "Vhodná pro pant M0900275.",
+    "specs": {
+      "mountingPlateHeightMm": 2,
+      "relatedCodes": [
+        "M0900275"
+      ]
+    }
+  },
+  {
+    "id": 24,
+    "code": "M0700028",
+    "name": "Průchodka na kabely třídílná, 60 mm, plast bílá",
+    "category": "Plastové komponenty",
+    "priceExclVat": 5,
+    "unit": "ks",
+    "stockQty": 272,
+    "description": "",
+    "specs": {
+      "diameterMm": 60
+    }
+  },
+  {
+    "id": 23,
+    "code": "M0700003",
+    "name": "Rohový element plast, bílá",
+    "category": "Plastové komponenty",
+    "priceExclVat": 0.9,
+    "unit": "ks",
+    "stockQty": 1920,
+    "description": "",
+    "specs": {}
+  },
+  {
+    "id": 38,
+    "code": "M0900133",
+    "name": "Excentr matice",
+    "category": "Spojovací kování a materiál",
+    "priceExclVat": 1.6,
+    "unit": "ks",
+    "stockQty": 1429,
+    "description": "Průměr = 15 mm, L = 13,8 mm, I = 9/9,5, Tloušťka desky - 18/20 mm\nK matici je potřeba zakoupit i táhlo excentru - M0901956",
+    "specs": {
+      "diameterMm": 15,
+      "lengthMm": 13.8,
+      "camOffsetMm": [
+        9,
+        9.5
+      ],
+      "boardThicknessMm": [
+        18,
+        20
+      ],
+      "relatedCodes": [
+        "M0901956"
+      ]
+    }
+  },
+  {
+    "id": 39,
+    "code": "M0901956",
+    "name": "Excentr táhlo, eurozávit",
+    "category": "Spojovací kování a materiál",
+    "priceExclVat": 1.8,
+    "unit": "ks",
+    "stockQty": 1349,
+    "description": "Rozteč i = 24 mm, průměr otvoru pro závit 5 mm, délka závitu 11 mm.\nK táhlu je potřeba zakoupit i matici excentru (M0900133).",
+    "specs": {
+      "threadHoleDiameterMm": 5,
+      "threadLengthMm": 11,
+      "mountingSpacingMm": 24,
+      "relatedCodes": [
+        "M0900133"
+      ]
+    }
+  },
+  {
+    "id": 37,
+    "code": "M1200015",
+    "name": "Kolík, 8x35 mm, buk",
+    "category": "Spojovací kování a materiál",
+    "priceExclVat": 0.2,
+    "unit": "ks",
+    "stockQty": 9999.9,
+    "description": "",
+    "specs": {
+      "diameterMm": 8,
+      "lengthMm": 35
+    }
+  },
+  {
+    "id": 40,
+    "code": "M0100070",
+    "name": "Konfirmát, 7x50",
+    "category": "Spojovací kování a materiál",
+    "priceExclVat": 0.8,
+    "unit": "ks",
+    "stockQty": 9999.9,
+    "description": "",
+    "specs": {
+      "diameterMm": 7,
+      "lengthMm": 50
+    }
+  },
+  {
+    "id": 21,
+    "code": "M0901413",
+    "name": "Knopka Echion, prům. 18 mm, nerez",
+    "category": "Úchytky a madla",
+    "priceExclVat": 106.3,
+    "unit": "ks",
+    "stockQty": 17,
+    "description": "Hloubka 27 mm",
+    "specs": {
+      "diameterMm": 18,
+      "depthMm": 27
+    }
+  },
+  {
+    "id": 17,
+    "code": "M0901623",
+    "name": "Madlo Geneda, 128 mm, satin chrom",
+    "category": "Úchytky a madla",
+    "priceExclVat": 46.3,
+    "unit": "ks",
+    "stockQty": 104,
+    "description": "Rozteč vrtání 128 mm",
+    "specs": {
+      "mountingSpacingMm": 128
+    }
+  },
+  {
+    "id": 11,
+    "code": "M0901798",
+    "name": "Madlo Hettich Anzio, 288 mm, nerez",
+    "category": "Úchytky a madla",
+    "priceExclVat": 186.5,
+    "unit": "ks",
+    "stockQty": 85,
+    "description": "Rozteč 288 mm. Hettich 1160021",
+    "specs": {
+      "mountingSpacingMm": 288
+    }
+  },
+  {
+    "id": 22,
+    "code": "M0900328",
+    "name": "Madlo Ida, 128 mm, satin nikl",
+    "category": "Úchytky a madla",
+    "priceExclVat": 17.9,
+    "unit": "ks",
+    "stockQty": 11,
+    "description": "Rozteč vrtání 128 mm",
+    "specs": {
+      "mountingSpacingMm": 128
+    }
+  },
+  {
+    "id": 20,
+    "code": "M0900530",
+    "name": "Madlo Menusa, 128 mm, hliník",
+    "category": "Úchytky a madla",
+    "priceExclVat": 72.1,
+    "unit": "ks",
+    "stockQty": 74,
+    "description": "Rozteč vrtání 128 mm",
+    "specs": {
+      "mountingSpacingMm": 128
+    }
+  },
+  {
+    "id": 10,
+    "code": "M0901100",
+    "name": "Madlo Muta, 128 mm, hliník",
+    "category": "Úchytky a madla",
+    "priceExclVat": 50.6,
+    "unit": "ks",
+    "stockQty": 138,
+    "description": "Rozteč vrtání 128 mm.",
+    "specs": {
+      "mountingSpacingMm": 128
+    }
+  },
+  {
+    "id": 16,
+    "code": "M0901504",
+    "name": "Madlo Muta, 128 mm, nerez",
+    "category": "Úchytky a madla",
+    "priceExclVat": 68,
+    "unit": "ks",
+    "stockQty": 0,
+    "description": "Rozteč 128 mm",
+    "specs": {
+      "mountingSpacingMm": 128
+    }
+  },
+  {
+    "id": 14,
+    "code": "M0900494",
+    "name": "Madlo oblouček, 128 mm, bílá",
+    "category": "Úchytky a madla",
+    "priceExclVat": 18.9,
+    "unit": "ks",
+    "stockQty": 169,
+    "description": "Rozteč vrtání 128 mm",
+    "specs": {
+      "mountingSpacingMm": 128
+    }
+  },
+  {
+    "id": 15,
+    "code": "M0900608",
+    "name": "Madlo oblouček, 128 mm, černá",
+    "category": "Úchytky a madla",
+    "priceExclVat": 16.7,
+    "unit": "ks",
+    "stockQty": 113,
+    "description": "Rozteč vrtání 128 mm",
+    "specs": {
+      "mountingSpacingMm": 128
+    }
+  },
+  {
+    "id": 13,
+    "code": "M0900613",
+    "name": "Madlo oblouček, 96 mm, černá",
+    "category": "Úchytky a madla",
+    "priceExclVat": 15.3,
+    "unit": "ks",
+    "stockQty": 41,
+    "description": "Rozteč vrtání 96 mm",
+    "specs": {
+      "mountingSpacingMm": 96
+    }
+  },
+  {
+    "id": 12,
+    "code": "M0900610",
+    "name": "Madlo oblouček, 96 mm, chrom",
+    "category": "Úchytky a madla",
+    "priceExclVat": 35.8,
+    "unit": "ks",
+    "stockQty": 150,
+    "description": "Rozteč vrtání 96 mm",
+    "specs": {
+      "mountingSpacingMm": 96
+    }
+  },
+  {
+    "id": 19,
+    "code": "M0900399",
+    "name": "Úchytka Kaniva, 50 mm, satin nikl",
+    "category": "Úchytky a madla",
+    "priceExclVat": 62.1,
+    "unit": "ks",
+    "stockQty": 12,
+    "description": "",
+    "specs": {
+      "mountingSpacingMm": 50
+    }
+  },
+  {
+    "id": 18,
+    "code": "M0903199",
+    "name": "Úchytka zápustná Klein, 160 mm, hliník/hliník",
+    "category": "Úchytky a madla",
+    "priceExclVat": 148.4,
+    "unit": "ks",
+    "stockQty": 2,
+    "description": "Rozteč vrtání 160 mm, zapuštěná úchytka.\nRozměr zahloubení/frézování 170 x 42,3 x 14,2 mm",
+    "specs": {
+      "mountingSpacingMm": 160,
+      "millingSizeMm": {
+        "length": 170,
+        "width": 42.3,
+        "depth": 14.2
+      }
+    }
+  },
+  {
+    "id": 56,
+    "code": "M0900556",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 300/150, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 138.6,
+    "unit": "ks",
+    "stockQty": 0,
+    "description": "Hloubka zásuvky 300 mm, výška bočnice 150 mm",
+    "specs": {
+      "lengthMm": 300,
+      "sideHeightMm": 150
+    }
+  },
+  {
+    "id": 57,
+    "code": "M0900733",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 350/86, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 86.8,
+    "unit": "ks",
+    "stockQty": 7,
+    "description": "Hloubka zásuvky 350 mm, výška bočnice 86 mm",
+    "specs": {
+      "lengthMm": 350,
+      "sideHeightMm": 86
+    }
+  },
+  {
+    "id": 54,
+    "code": "M0900534",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 400/118, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 113.2,
+    "unit": "ks",
+    "stockQty": 0,
+    "description": "Hloubka zásuvky 400 mm, výška bočnice 118 mm",
+    "specs": {
+      "lengthMm": 400,
+      "sideHeightMm": 118
+    }
+  },
+  {
+    "id": 51,
+    "code": "M0900516",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 450/118, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 120.3,
+    "unit": "ks",
+    "stockQty": 41,
+    "description": "Hloubka zásuvky 450 mm, výška bočnice 118 mm",
+    "specs": {
+      "lengthMm": 450,
+      "sideHeightMm": 118
+    }
+  },
+  {
+    "id": 47,
+    "code": "M0900768",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 450/150, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 135.3,
+    "unit": "ks",
+    "stockQty": 14,
+    "description": "Hloubka zásuvky 450 mm, výška bočnice 150 mm",
+    "specs": {
+      "lengthMm": 450,
+      "sideHeightMm": 150
+    }
+  },
+  {
+    "id": 45,
+    "code": "M0900709",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 450/86, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 100.2,
+    "unit": "ks",
+    "stockQty": 34,
+    "description": "Hloubka zásuvky 450 mm, výška bočnice 86 mm",
+    "specs": {
+      "lengthMm": 450,
+      "sideHeightMm": 86
+    }
+  },
+  {
+    "id": 52,
+    "code": "M0900518",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 500/118, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 134.4,
+    "unit": "ks",
+    "stockQty": 4,
+    "description": "Hloubka zásuvky 500 mm, výška bočnice 118 mm",
+    "specs": {
+      "lengthMm": 500,
+      "sideHeightMm": 118
+    }
+  },
+  {
+    "id": 53,
+    "code": "M0900519",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 500/150, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 144.6,
+    "unit": "ks",
+    "stockQty": 4,
+    "description": "Hloubka zásuvky 500 mm, výška bočnice 150 mm",
+    "specs": {
+      "lengthMm": 500,
+      "sideHeightMm": 150
+    }
+  },
+  {
+    "id": 49,
+    "code": "M0900124",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 500/54, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 110.6,
+    "unit": "ks",
+    "stockQty": 3,
+    "description": "Hloubka zásuvky 500 mm, výška bočnice 54 mm",
+    "specs": {
+      "lengthMm": 500,
+      "sideHeightMm": 54
+    }
+  },
+  {
+    "id": 46,
+    "code": "M0900710",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 500/86, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 108.3,
+    "unit": "ks",
+    "stockQty": 21,
+    "description": "Hloubka zásuvky 500 mm, výška bočnice 86 mm",
+    "specs": {
+      "lengthMm": 500,
+      "sideHeightMm": 86
+    }
+  },
+  {
+    "id": 50,
+    "code": "M0900404",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 550/118, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 140.2,
+    "unit": "ks",
+    "stockQty": 0,
+    "description": "Hloubka zásuvky 550 mm, výška bočnice 118 mm",
+    "specs": {
+      "lengthMm": 550,
+      "sideHeightMm": 118
+    }
+  },
+  {
+    "id": 55,
+    "code": "M0900553",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 550/150, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 138,
+    "unit": "ks",
+    "stockQty": 8,
+    "description": "Hloubka zásuvky 550 mm, výška bočnice 150 mm",
+    "specs": {
+      "lengthMm": 550,
+      "sideHeightMm": 150
+    }
+  },
+  {
+    "id": 48,
+    "code": "M0900470",
+    "name": "Výsuv kolečkový Strong s kovovou bočnicí, 550/86, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 170.3,
+    "unit": "ks",
+    "stockQty": 0,
+    "description": "Hloubka zásuvky 550 mm, výška bočnice 86 mm",
+    "specs": {
+      "lengthMm": 550,
+      "sideHeightMm": 86
+    }
+  },
+  {
+    "id": 62,
+    "code": "M0900178",
+    "name": "Výsuv StrongBox, 300/86, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 366,
+    "unit": "ks",
+    "stockQty": 3,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 300 mm, hloubka 86 mm. Bez relingů.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 300,
+      "sideHeightMm": 86,
+      "railCount": 0
+    }
+  },
+  {
+    "id": 66,
+    "code": "M0900949",
+    "name": "Výsuv StrongBox, 350/140, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 417.8,
+    "unit": "ks",
+    "stockQty": 0,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 350 mm, hloubka 140 mm. S jedním relingem.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 350,
+      "sideHeightMm": 140,
+      "railCount": 1
+    }
+  },
+  {
+    "id": 69,
+    "code": "M0901331",
+    "name": "Výsuv StrongBox, 350/204, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 449.8,
+    "unit": "ks",
+    "stockQty": 0,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 350 mm, hloubka 204 mm. Se dvěma relingy.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 350,
+      "sideHeightMm": 204,
+      "railCount": 2
+    }
+  },
+  {
+    "id": 63,
+    "code": "M0900184",
+    "name": "Výsuv StrongBox, 350/86, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 390.2,
+    "unit": "ks",
+    "stockQty": 3,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 350 mm, hloubka 86 mm. Bez relingů.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 350,
+      "sideHeightMm": 86,
+      "railCount": 0
+    }
+  },
+  {
+    "id": 67,
+    "code": "M0900999",
+    "name": "Výsuv StrongBox, 400/140, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 267.3,
+    "unit": "ks",
+    "stockQty": 3,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 400 mm, hloubka 140 mm. S jedním relingem.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 400,
+      "sideHeightMm": 140,
+      "railCount": 1
+    }
+  },
+  {
+    "id": 61,
+    "code": "M0900177",
+    "name": "Výsuv StrongBox, 400/86, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 429.3,
+    "unit": "ks",
+    "stockQty": 1,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 400 mm, hloubka 86 mm. Bez relingů.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 400,
+      "sideHeightMm": 86,
+      "railCount": 0
+    }
+  },
+  {
+    "id": 58,
+    "code": "M0900021",
+    "name": "Výsuv StrongBox, 450/140, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 279.7,
+    "unit": "ks",
+    "stockQty": 28,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 450 mm, hloubka 140 mm. S jedním relingem.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 450,
+      "sideHeightMm": 140,
+      "railCount": 1
+    }
+  },
+  {
+    "id": 59,
+    "code": "M0900022",
+    "name": "Výsuv StrongBox, 450/204, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 348.7,
+    "unit": "ks",
+    "stockQty": 18,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 450 mm, hloubka 204 mm. Se dvěma relingy.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 450,
+      "sideHeightMm": 204,
+      "railCount": 2
+    }
+  },
+  {
+    "id": 60,
+    "code": "M0900149",
+    "name": "Výsuv StrongBox, 450/86, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 367,
+    "unit": "ks",
+    "stockQty": 1,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 450 mm, hloubka 86 mm. Bez relingů.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 450,
+      "sideHeightMm": 86,
+      "railCount": 0
+    }
+  },
+  {
+    "id": 72,
+    "code": "M0900833",
+    "name": "Výsuv StrongBox, 500/140, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 406,
+    "unit": "ks",
+    "stockQty": 2,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 500 mm, hloubka 140 mm. S jedním relingem.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 500,
+      "sideHeightMm": 140,
+      "railCount": 1
+    }
+  },
+  {
+    "id": 68,
+    "code": "M0901063",
+    "name": "Výsuv StrongBox, 550/140, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 524.7,
+    "unit": "ks",
+    "stockQty": 2,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 550 mm, hloubka 140 mm. S jedním relingem.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 550,
+      "sideHeightMm": 140,
+      "railCount": 1
+    }
+  },
+  {
+    "id": 65,
+    "code": "M0900865",
+    "name": "Výsuv StrongBox, 550/204, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 558.6,
+    "unit": "ks",
+    "stockQty": 0,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 550 mm, hloubka 204 mm. Se dvěma relingy.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 550,
+      "sideHeightMm": 204,
+      "railCount": 2
+    }
+  },
+  {
+    "id": 64,
+    "code": "M0900225",
+    "name": "Výsuv StrongBox, 550/86, bílý",
+    "category": "Výsuvy",
+    "priceExclVat": 464.5,
+    "unit": "ks",
+    "stockQty": 5,
+    "description": "Výsuv s kovovou bočnicí a tlumením pro dno a záda zásuvky o tloušťce 16 mm.\nDélka výsuvu 550 mm, hloubka 86 mm. Bez relingů.",
+    "specs": {
+      "boardThicknessMm": [
+        16
+      ],
+      "lengthMm": 550,
+      "sideHeightMm": 86,
+      "railCount": 0
+    }
+  },
+  {
+    "id": 43,
+    "code": "M0900685",
+    "name": "Protiplech zámku, Häfele 239.40.703",
+    "category": "Zámky",
+    "priceExclVat": 4.4,
+    "unit": "ks",
+    "stockQty": 772,
+    "description": "",
+    "specs": {}
+  },
+  {
+    "id": 44,
+    "code": "M0900600",
+    "name": "Zámek zásuvkový, Häfele 232.26.600 + vložka s klíčem + rozeta",
+    "category": "Zámky",
+    "priceExclVat": 120.1,
+    "unit": "ks",
+    "stockQty": 347,
+    "description": "Zámek vč. vložky, klíče a rozety",
+    "specs": {}
+  }
+]

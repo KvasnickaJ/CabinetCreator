@@ -1,0 +1,9 @@
+.ai/
+dist/
+coverage/
+node_modules/
+package-lock.json
+materials.html
+katalog.har
+src/data/materials.json
+src/data/hardware.json
