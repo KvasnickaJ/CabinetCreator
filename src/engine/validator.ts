@@ -50,6 +50,7 @@ export interface ValidateCabinetInput {
   panels: CalculatedPanel[];
   cncOperations?: CncOperation[];
   backThicknessMm?: number;
+  extraIssues?: ValidationIssue[];
 }
 
 const EPS = 1e-4;
@@ -160,7 +161,7 @@ function isMatedPair(opA: CncOperation, opB: CncOperation): boolean {
  * - Drilling collisions with back grooves / rear-edge rabbets (`Řezání drážky`)
  */
 export function validateCabinet(input: ValidateCabinetInput): ValidationResult {
-  const issues: ValidationIssue[] = [];
+  const issues: ValidationIssue[] = [...(input.extraIssues ?? [])];
   const { cabinet, panels, cncOperations, backThicknessMm } = input;
 
   if (cabinet && backThicknessMm !== undefined) {

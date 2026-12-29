@@ -70,11 +70,33 @@ import {
   worldToLocal,
 } from './cnc';
 import {
+  addShelfToZone,
+  buildInteriorLayout,
+  type BuildInteriorParams,
+  type CalculatedZone,
+  createEmptyInteriorZone,
+  findLayoutNodeById,
+  type InteriorBuildResult,
+  removeShelfFromZone,
+  removeSplitNode,
+  splitZoneNode,
+  updateDividerJointOverride,
+  updateShelfInZone,
+  updateSplitSizes,
+  updateZoneSystem32,
+} from './interior';
+import {
   buildCarcassJoinery,
   computeSeamStationsZ,
+  createEmptyJoineryHardwareCounts,
   type JoineryBuildResult,
   type JoineryHardwareCounts,
+  type JointStationZ,
   type MatingHolePair3D,
+  mergeJoineryHardwareCounts,
+  projectSeamJoinery,
+  resolveMatingFaceOnPanel,
+  type SeamJoinerySpec,
 } from './joinery';
 import {
   type ValidateCabinetInput,
@@ -101,6 +123,8 @@ export interface CabinetCalculationResult {
   cncOperations: CncOperation[];
   matingPairs: MatingHolePair3D[];
   hardwareCounts: JoineryHardwareCounts;
+  shelfPinCountsByCode: Record<string, number>;
+  zones: CalculatedZone[];
   geometry: CarcassGeometrySummary;
   validation: ValidationResult;
   bom: ProjectBomSummary;
@@ -180,22 +204,42 @@ export function calculateCabinet(
     geometry: carcassResult.geometry,
     profile: hardwareProfile,
   });
+  const interiorResult = buildInteriorLayout({
+    cabinet,
+    carcassPanels: carcassResult.panels,
+    geometry: carcassResult.geometry,
+    carcassMaterial,
+    profile: hardwareProfile,
+  });
 
-  const allCncOperations = [...carcassResult.cncOperations, ...joineryResult.operations];
+  const allPanels = [...carcassResult.panels, ...interiorResult.panels];
+  const allCncOperations = [
+    ...carcassResult.cncOperations,
+    ...joineryResult.operations,
+    ...interiorResult.cncOperations,
+  ];
+  const allMatingPairs = [...joineryResult.matingPairs, ...interiorResult.matingPairs];
+  const combinedHardwareCounts = mergeJoineryHardwareCounts(
+    joineryResult.hardwareCounts,
+    interiorResult.hardwareCounts,
+  );
+
   const validation = validateCabinet({
     cabinet,
-    panels: carcassResult.panels,
+    panels: allPanels,
     cncOperations: allCncOperations,
     backThicknessMm: backMaterial.thicknessMm,
+    extraIssues: interiorResult.issues,
   });
 
   const quantity = Math.max(1, cabinet.quantity);
   const contribution: CabinetBomContribution = {
     cabinet,
     quantity,
-    panels: carcassResult.panels,
+    panels: allPanels,
     profile: hardwareProfile,
-    joineryCounts: joineryResult.hardwareCounts,
+    joineryCounts: combinedHardwareCounts,
+    shelfPinCountsByCode: interiorResult.shelfPinCountsByCode,
   };
   const bom = buildProjectBom([contribution], materials, hardware);
 
@@ -205,10 +249,12 @@ export function calculateCabinet(
     carcassMaterial,
     backMaterial,
     hardwareProfile,
-    panels: carcassResult.panels,
+    panels: allPanels,
     cncOperations: allCncOperations,
-    matingPairs: joineryResult.matingPairs,
-    hardwareCounts: joineryResult.hardwareCounts,
+    matingPairs: allMatingPairs,
+    hardwareCounts: combinedHardwareCounts,
+    shelfPinCountsByCode: interiorResult.shelfPinCountsByCode,
+    zones: interiorResult.zones,
     geometry: carcassResult.geometry,
     validation,
     bom,
@@ -239,6 +285,7 @@ export function calculateProject(
     panels: res.panels,
     profile: res.hardwareProfile,
     joineryCounts: res.hardwareCounts,
+    shelfPinCountsByCode: res.shelfPinCountsByCode,
   }));
 
   const cutList = mergeCutList(contributions);
@@ -267,13 +314,17 @@ export function calculateProject(
 }
 
 export {
+  addShelfToZone,
   addVec,
   buildCarcassJoinery,
   buildCarcassPanels,
+  buildInteriorLayout,
   buildProjectBom,
   computeCabinetLegAndClipCounts,
   computePanelWorldBox3D,
   computeSeamStationsZ,
+  createEmptyInteriorZone,
+  createEmptyJoineryHardwareCounts,
   createGrooveOperation,
   createPanelFrame3D,
   crossVec,
@@ -283,6 +334,7 @@ export {
   dotVec,
   EDGE_BANDING_TRIM_ALLOWANCE_PER_RUN_MM,
   faceCoordsToHorni,
+  findLayoutNodeById,
   getEdgeInwardAxisWorld,
   getEdgeOutwardNormalWorld,
   getGrooveLocalBounds3D,
@@ -290,20 +342,30 @@ export {
   horniToSpodni,
   localToWorld,
   mergeCutList,
+  mergeJoineryHardwareCounts,
   normalizeVec,
   normVec,
   operationToWorld3D,
   pointToLineDistance3D,
   pointToSegmentDistance3D,
+  projectSeamJoinery,
   projectWorldEdgeHole,
   projectWorldFaceHole,
   projectWorldGroove,
+  removeShelfFromZone,
+  removeSplitNode,
   resolveEdgeFromInwardDir,
+  resolveMatingFaceOnPanel,
   roundMm,
   scaleVec,
   shouldRotateForLibovolne,
+  splitZoneNode,
   spodniToHorni,
   subVec,
+  updateDividerJointOverride,
+  updateShelfInZone,
+  updateSplitSizes,
+  updateZoneSystem32,
   validateCabinet,
   vec3,
   worldToLocal,
@@ -312,19 +374,24 @@ export {
 export type {
   BomTotals,
   Box3D,
+  BuildInteriorParams,
   CabinetBomContribution,
   CalculatedPanel,
+  CalculatedZone,
   CarcassBuildResult,
   CarcassGeometrySummary,
   EdgeBandingBomLine,
   HardwareBomLine,
+  InteriorBuildResult,
   JoineryBuildResult,
   JoineryHardwareCounts,
+  JointStationZ,
   MaterialBomLine,
   MatingHolePair3D,
   MergedCutListItem,
   PanelFrame3D,
   ProjectBomSummary,
+  SeamJoinerySpec,
   ValidateCabinetInput,
   ValidationIssue,
   ValidationIssueCode,

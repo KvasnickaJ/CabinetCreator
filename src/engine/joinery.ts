@@ -9,6 +9,7 @@ import type {
   CarcassJointId,
   CncFace,
   CncOperation,
+  DowelMode,
   HardwareProfile,
   JointVisibility,
 } from '../types/cabinet';
@@ -27,7 +28,7 @@ import {
 
 export interface MatingHolePair3D {
   id: string;
-  jointId: CarcassJointId;
+  jointId: string;
   connectorKind: 'kolik' | 'konfirmat' | 'excentr';
   seamPointWorld: Vec3;
   inwardIntoEdgePanelWorld: Vec3;
@@ -52,9 +53,49 @@ export interface JoineryBuildResult {
   hardwareCounts: JoineryHardwareCounts;
 }
 
-interface JointStationZ {
+export interface JointStationZ {
   fastenerZ: number | null;
   dowelZ: number;
+}
+
+export interface SeamJoinerySpec {
+  cabinetId: string;
+  jointId: string;
+  edgePanel: CalculatedPanel;
+  facePanel: CalculatedPanel;
+  /** Maps a 1D coordinate along the seam (typically cabinet Z) to the 3D point on the mating plane */
+  seamPointAtZ: (z: number) => Vec3;
+  /** Unit 3D vector pointing from the mating plane inward into edgePanel */
+  inwardIntoEdgePanel: Vec3;
+  stations: JointStationZ[];
+  fastenerKind: 'excentr' | 'konfirmat' | 'none';
+  dowelMode: DowelMode;
+  dowelEdgeDepthMm: number;
+  profile: HardwareProfile;
+  camHousingFace: CncFace;
+}
+
+export function createEmptyJoineryHardwareCounts(): JoineryHardwareCounts {
+  return {
+    camBoltCount: 0,
+    camNutCount: 0,
+    confirmatCount: 0,
+    separateDowelCount: 0,
+    installedDowelCount: 0,
+  };
+}
+
+export function mergeJoineryHardwareCounts(
+  a: JoineryHardwareCounts,
+  b: JoineryHardwareCounts,
+): JoineryHardwareCounts {
+  return {
+    camBoltCount: a.camBoltCount + b.camBoltCount,
+    camNutCount: a.camNutCount + b.camNutCount,
+    confirmatCount: a.confirmatCount + b.confirmatCount,
+    separateDowelCount: a.separateDowelCount + b.separateDowelCount,
+    installedDowelCount: a.installedDowelCount + b.installedDowelCount,
+  };
 }
 
 interface ResolvedJointMode {
@@ -190,11 +231,241 @@ function chooseCamHousingFace(
   return 'Horní';
 }
 
-function resolveMatingFaceOnPanel(facePanel: CalculatedPanel, seamPointWorld: Vec3): CncFace {
+export function resolveMatingFaceOnPanel(facePanel: CalculatedPanel, seamPointWorld: Vec3): CncFace {
   const local = worldToLocal(facePanel.frame3D, seamPointWorld);
   return Math.abs(local.zLocal - facePanel.thicknessMm) <= Math.abs(local.zLocal)
     ? 'Horní'
     : 'Spodní';
+}
+
+/**
+ * Reusable single-seam 3D joinery projector for carcass joints, vertical/horizontal dividers,
+ * and fixed shelves. Projects every dowel and fastener station into both `edgePanel` and
+ * `facePanel` in world coordinates so mating alignment tolerance is `0.0 mm`.
+ */
+export function projectSeamJoinery(spec: SeamJoinerySpec): JoineryBuildResult {
+  const {
+    cabinetId,
+    jointId,
+    edgePanel,
+    facePanel,
+    seamPointAtZ,
+    inwardIntoEdgePanel,
+    stations,
+    fastenerKind,
+    dowelMode,
+    dowelEdgeDepthMm,
+    profile,
+    camHousingFace,
+  } = spec;
+
+  const operations: CncOperation[] = [];
+  const matingPairs: MatingHolePair3D[] = [];
+  const hardwareCounts = createEmptyJoineryHardwareCounts();
+  const isInstalledDowel = dowelMode === 'kolik-installed';
+
+  stations.forEach((station, idx) => {
+    // 1. Wood Dowel 8x35
+    const dowelSeamWorld = seamPointAtZ(station.dowelZ);
+    const dowelPairId = `${cabinetId}:${jointId}:dowel-${idx + 1}`;
+
+    const dowelEdgeOp = projectWorldEdgeHole({
+      id: `${dowelPairId}:edge`,
+      partId: edgePanel.id,
+      frame: edgePanel.frame3D,
+      worldEntryPoint: dowelSeamWorld,
+      inwardDirWorld: inwardIntoEdgePanel,
+      mode: isInstalledDowel ? 'Kolík 8x35' : 'Jen vrtání',
+      diameterMm: profile.dowelDiameterMm,
+      depthMm: isInstalledDowel ? null : dowelEdgeDepthMm,
+      note: isInstalledDowel
+        ? 'Strojně nalisovaný kolík 8x35'
+        : `Otvor pro kolík 8x35 (kapsa ${dowelEdgeDepthMm} mm)`,
+    });
+
+    const matingFace = resolveMatingFaceOnPanel(facePanel, dowelSeamWorld);
+    const dowelFaceOp = projectWorldFaceHole({
+      id: `${dowelPairId}:face`,
+      partId: facePanel.id,
+      frame: facePanel.frame3D,
+      widthMm: facePanel.widthMm,
+      thicknessMm: facePanel.thicknessMm,
+      worldEntryPoint: dowelSeamWorld,
+      face: matingFace,
+      through: false,
+      diameterMm: profile.dowelDiameterMm,
+      depthMm: DEFAULT_FACE_DOWEL_DEPTH_MM,
+      note: 'Otvor do plochy pro kolík 8x35',
+    });
+
+    edgePanel.cncOperations.push(dowelEdgeOp);
+    facePanel.cncOperations.push(dowelFaceOp);
+    operations.push(dowelEdgeOp, dowelFaceOp);
+
+    if (isInstalledDowel) {
+      hardwareCounts.installedDowelCount += 1;
+    } else {
+      hardwareCounts.separateDowelCount += 1;
+    }
+
+    matingPairs.push({
+      id: dowelPairId,
+      jointId,
+      connectorKind: 'kolik',
+      seamPointWorld: dowelSeamWorld,
+      inwardIntoEdgePanelWorld: inwardIntoEdgePanel,
+      edgePanelId: edgePanel.id,
+      edgeOperationId: dowelEdgeOp.id,
+      facePanelId: facePanel.id,
+      faceOperationId: dowelFaceOp.id,
+    });
+
+    // 2. Fastener (Viditelná -> Excentr M0901956 + M0900133; Skrytá -> Konfirmát M0100070)
+    if (station.fastenerZ === null || fastenerKind === 'none') {
+      return;
+    }
+
+    const fastSeamWorld = seamPointAtZ(station.fastenerZ);
+
+    if (fastenerKind === 'konfirmat') {
+      const confPairId = `${cabinetId}:${jointId}:konfirmat-${idx + 1}`;
+      const edgePilotDepth = Math.max(
+        25,
+        roundMm(profile.confirmatLengthMm - facePanel.thicknessMm + 3),
+      );
+
+      const confEdgeOp = projectWorldEdgeHole({
+        id: `${confPairId}:edge`,
+        partId: edgePanel.id,
+        frame: edgePanel.frame3D,
+        worldEntryPoint: fastSeamWorld,
+        inwardDirWorld: inwardIntoEdgePanel,
+        mode: 'Jen vrtání',
+        diameterMm: 5,
+        depthMm: edgePilotDepth,
+        note: 'Vrtání do hrany pro konfirmát 7x50 (Skrytá)',
+      });
+
+      // Through-hole on facePanel machined from Horní plocha to preserve single-face machining
+      const confFaceOp = projectWorldFaceHole({
+        id: `${confPairId}:face`,
+        partId: facePanel.id,
+        frame: facePanel.frame3D,
+        widthMm: facePanel.widthMm,
+        thicknessMm: facePanel.thicknessMm,
+        worldEntryPoint: fastSeamWorld,
+        face: 'Horní',
+        through: true,
+        diameterMm: profile.confirmatDiameterMm,
+        note: 'Průchozí vrtání pro konfirmát 7x50 (Skrytá)',
+      });
+
+      edgePanel.cncOperations.push(confEdgeOp);
+      facePanel.cncOperations.push(confFaceOp);
+      operations.push(confEdgeOp, confFaceOp);
+      hardwareCounts.confirmatCount += 1;
+
+      matingPairs.push({
+        id: confPairId,
+        jointId,
+        connectorKind: 'konfirmat',
+        seamPointWorld: fastSeamWorld,
+        inwardIntoEdgePanelWorld: inwardIntoEdgePanel,
+        edgePanelId: edgePanel.id,
+        edgeOperationId: confEdgeOp.id,
+        facePanelId: facePanel.id,
+        faceOperationId: confFaceOp.id,
+      });
+    } else {
+      // Excentr: cam bolt hole on facePanel + edge cross-hole & ø15 cam nut housing on edgePanel
+      const excPairId = `${cabinetId}:${jointId}:excentr-${idx + 1}`;
+      const boltFace = resolveMatingFaceOnPanel(facePanel, fastSeamWorld);
+      const boltThreadDepth = 11;
+
+      const boltFaceOp = projectWorldFaceHole({
+        id: `${excPairId}:bolt-face`,
+        partId: facePanel.id,
+        frame: facePanel.frame3D,
+        widthMm: facePanel.widthMm,
+        thicknessMm: facePanel.thicknessMm,
+        worldEntryPoint: fastSeamWorld,
+        face: boltFace,
+        through: false,
+        diameterMm: profile.camBoltHoleDiameterMm,
+        depthMm: boltThreadDepth,
+        note: 'Vrtání pro táhlo excentru eurozávit (Viditelná)',
+      });
+
+      const crossHoleDepth = roundMm(
+        profile.camBoltEdgeDistanceMm + profile.camHoleDiameterMm / 2 + 1,
+      );
+      const boltEdgeOp = projectWorldEdgeHole({
+        id: `${excPairId}:bolt-edge`,
+        partId: edgePanel.id,
+        frame: edgePanel.frame3D,
+        worldEntryPoint: fastSeamWorld,
+        inwardDirWorld: inwardIntoEdgePanel,
+        mode: 'Jen vrtání',
+        diameterMm: 8,
+        depthMm: crossHoleDepth,
+        note: 'Vrtání do hrany pro dřík táhla excentru (Viditelná)',
+        jointPairId: excPairId,
+      });
+
+      const camMidWorld = addVec(
+        fastSeamWorld,
+        scaleVec(inwardIntoEdgePanel, profile.camBoltEdgeDistanceMm),
+      );
+      const zOffsetFromMid =
+        camHousingFace === 'Horní'
+          ? edgePanel.thicknessMm / 2
+          : -edgePanel.thicknessMm / 2;
+      const camFaceEntryWorld = addVec(
+        camMidWorld,
+        scaleVec(edgePanel.frame3D.axisZ, zOffsetFromMid),
+      );
+
+      const camHousingOp = projectWorldFaceHole({
+        id: `${excPairId}:cam-housing`,
+        partId: edgePanel.id,
+        frame: edgePanel.frame3D,
+        widthMm: edgePanel.widthMm,
+        thicknessMm: edgePanel.thicknessMm,
+        worldEntryPoint: camFaceEntryWorld,
+        face: camHousingFace,
+        through: false,
+        diameterMm: profile.camHoleDiameterMm,
+        depthMm: profile.camHoleDepthMm,
+        note: 'Lůžko pro matici excentru Ø15 (Viditelná)',
+        jointPairId: excPairId,
+      });
+
+      facePanel.cncOperations.push(boltFaceOp);
+      edgePanel.cncOperations.push(boltEdgeOp, camHousingOp);
+      operations.push(boltFaceOp, boltEdgeOp, camHousingOp);
+      hardwareCounts.camBoltCount += 1;
+      hardwareCounts.camNutCount += 1;
+
+      matingPairs.push({
+        id: excPairId,
+        jointId,
+        connectorKind: 'excentr',
+        seamPointWorld: fastSeamWorld,
+        inwardIntoEdgePanelWorld: inwardIntoEdgePanel,
+        edgePanelId: edgePanel.id,
+        edgeOperationId: boltEdgeOp.id,
+        facePanelId: facePanel.id,
+        faceOperationId: boltFaceOp.id,
+        camHousingOperationId: camHousingOp.id,
+      });
+    }
+  });
+
+  return {
+    operations,
+    matingPairs,
+    hardwareCounts,
+  };
 }
 
 interface CarcassCornerSeamSpec {
@@ -425,13 +696,7 @@ export function buildCarcassJoinery(params: {
 
   const operations: CncOperation[] = [];
   const matingPairs: MatingHolePair3D[] = [];
-  const hardwareCounts: JoineryHardwareCounts = {
-    camBoltCount: 0,
-    camNutCount: 0,
-    confirmatCount: 0,
-    separateDowelCount: 0,
-    installedDowelCount: 0,
-  };
+  let hardwareCounts = createEmptyJoineryHardwareCounts();
 
   for (const seam of seams) {
     const mode = resolveJointMode(cabinet, seam.jointId);
@@ -445,202 +710,24 @@ export function buildCarcassJoinery(params: {
       hasFastener: mode.fastenerKind !== 'none',
     });
 
-    stations.forEach((station, idx) => {
-      // 1. Wood Dowel 8x35
-      const dowelSeamWorld = seam.seamPointAtZ(station.dowelZ);
-      const dowelPairId = `${cabinet.id}:${seam.jointId}:dowel-${idx + 1}`;
-      const isInstalledDowel = cabinet.joinery.dowelMode === 'kolik-installed';
-
-      const dowelEdgeOp = projectWorldEdgeHole({
-        id: `${dowelPairId}:edge`,
-        partId: seam.edgePanel.id,
-        frame: seam.edgePanel.frame3D,
-        worldEntryPoint: dowelSeamWorld,
-        inwardDirWorld: seam.inwardIntoEdgePanel,
-        mode: isInstalledDowel ? 'Kolík 8x35' : 'Jen vrtání',
-        diameterMm: profile.dowelDiameterMm,
-        depthMm: isInstalledDowel ? null : dowelEdgeDepthMm,
-        note: isInstalledDowel
-          ? 'Strojně nalisovaný kolík 8x35'
-          : `Otvor pro kolík 8x35 (kapsa ${dowelEdgeDepthMm} mm)`,
-      });
-
-      const matingFace = resolveMatingFaceOnPanel(seam.facePanel, dowelSeamWorld);
-      const dowelFaceOp = projectWorldFaceHole({
-        id: `${dowelPairId}:face`,
-        partId: seam.facePanel.id,
-        frame: seam.facePanel.frame3D,
-        widthMm: seam.facePanel.widthMm,
-        thicknessMm: seam.facePanel.thicknessMm,
-        worldEntryPoint: dowelSeamWorld,
-        face: matingFace,
-        through: false,
-        diameterMm: profile.dowelDiameterMm,
-        depthMm: DEFAULT_FACE_DOWEL_DEPTH_MM,
-        note: 'Otvor do plochy pro kolík 8x35',
-      });
-
-      seam.edgePanel.cncOperations.push(dowelEdgeOp);
-      seam.facePanel.cncOperations.push(dowelFaceOp);
-      operations.push(dowelEdgeOp, dowelFaceOp);
-
-      if (isInstalledDowel) {
-        hardwareCounts.installedDowelCount += 1;
-      } else {
-        hardwareCounts.separateDowelCount += 1;
-      }
-
-      matingPairs.push({
-        id: dowelPairId,
-        jointId: seam.jointId,
-        connectorKind: 'kolik',
-        seamPointWorld: dowelSeamWorld,
-        inwardIntoEdgePanelWorld: seam.inwardIntoEdgePanel,
-        edgePanelId: seam.edgePanel.id,
-        edgeOperationId: dowelEdgeOp.id,
-        facePanelId: seam.facePanel.id,
-        faceOperationId: dowelFaceOp.id,
-      });
-
-      // 2. Fastener (Viditelná -> Excentr M0901956 + M0900133; Skrytá -> Konfirmát M0100070)
-      if (station.fastenerZ === null || mode.fastenerKind === 'none') {
-        return;
-      }
-
-      const fastSeamWorld = seam.seamPointAtZ(station.fastenerZ);
-
-      if (mode.fastenerKind === 'konfirmat') {
-        const confPairId = `${cabinet.id}:${seam.jointId}:konfirmat-${idx + 1}`;
-        const edgePilotDepth = Math.max(
-          25,
-          roundMm(profile.confirmatLengthMm - seam.facePanel.thicknessMm + 3),
-        );
-
-        const confEdgeOp = projectWorldEdgeHole({
-          id: `${confPairId}:edge`,
-          partId: seam.edgePanel.id,
-          frame: seam.edgePanel.frame3D,
-          worldEntryPoint: fastSeamWorld,
-          inwardDirWorld: seam.inwardIntoEdgePanel,
-          mode: 'Jen vrtání',
-          diameterMm: 5,
-          depthMm: edgePilotDepth,
-          note: 'Vrtání do hrany pro konfirmát 7x50 (Skrytá)',
-        });
-
-        // Through-hole on facePanel machined from Horní plocha to preserve single-face machining
-        const confFaceOp = projectWorldFaceHole({
-          id: `${confPairId}:face`,
-          partId: seam.facePanel.id,
-          frame: seam.facePanel.frame3D,
-          widthMm: seam.facePanel.widthMm,
-          thicknessMm: seam.facePanel.thicknessMm,
-          worldEntryPoint: fastSeamWorld,
-          face: 'Horní',
-          through: true,
-          diameterMm: profile.confirmatDiameterMm,
-          note: 'Průchozí vrtání pro konfirmát 7x50 (Skrytá)',
-        });
-
-        seam.edgePanel.cncOperations.push(confEdgeOp);
-        seam.facePanel.cncOperations.push(confFaceOp);
-        operations.push(confEdgeOp, confFaceOp);
-        hardwareCounts.confirmatCount += 1;
-
-        matingPairs.push({
-          id: confPairId,
-          jointId: seam.jointId,
-          connectorKind: 'konfirmat',
-          seamPointWorld: fastSeamWorld,
-          inwardIntoEdgePanelWorld: seam.inwardIntoEdgePanel,
-          edgePanelId: seam.edgePanel.id,
-          edgeOperationId: confEdgeOp.id,
-          facePanelId: seam.facePanel.id,
-          faceOperationId: confFaceOp.id,
-        });
-      } else {
-        // Excentr: cam bolt hole on facePanel + edge cross-hole & ø15 cam nut housing on edgePanel
-        const excPairId = `${cabinet.id}:${seam.jointId}:excentr-${idx + 1}`;
-        const boltFace = resolveMatingFaceOnPanel(seam.facePanel, fastSeamWorld);
-        const boltThreadDepth = 11;
-
-        const boltFaceOp = projectWorldFaceHole({
-          id: `${excPairId}:bolt-face`,
-          partId: seam.facePanel.id,
-          frame: seam.facePanel.frame3D,
-          widthMm: seam.facePanel.widthMm,
-          thicknessMm: seam.facePanel.thicknessMm,
-          worldEntryPoint: fastSeamWorld,
-          face: boltFace,
-          through: false,
-          diameterMm: profile.camBoltHoleDiameterMm,
-          depthMm: boltThreadDepth,
-          note: 'Vrtání pro táhlo excentru eurozávit (Viditelná)',
-        });
-
-        const crossHoleDepth = roundMm(profile.camBoltEdgeDistanceMm + profile.camHoleDiameterMm / 2 + 1);
-        const boltEdgeOp = projectWorldEdgeHole({
-          id: `${excPairId}:bolt-edge`,
-          partId: seam.edgePanel.id,
-          frame: seam.edgePanel.frame3D,
-          worldEntryPoint: fastSeamWorld,
-          inwardDirWorld: seam.inwardIntoEdgePanel,
-          mode: 'Jen vrtání',
-          diameterMm: 8,
-          depthMm: crossHoleDepth,
-          note: 'Vrtání do hrany pro dřík táhla excentru (Viditelná)',
-          jointPairId: excPairId,
-        });
-
-        const camHousingFace = chooseCamHousingFace(cabinet, seam.edgePanel, geometry);
-        const camMidWorld = addVec(
-          fastSeamWorld,
-          scaleVec(seam.inwardIntoEdgePanel, profile.camBoltEdgeDistanceMm),
-        );
-        const zOffsetFromMid =
-          camHousingFace === 'Horní'
-            ? seam.edgePanel.thicknessMm / 2
-            : -seam.edgePanel.thicknessMm / 2;
-        const camFaceEntryWorld = addVec(
-          camMidWorld,
-          scaleVec(seam.edgePanel.frame3D.axisZ, zOffsetFromMid),
-        );
-
-        const camHousingOp = projectWorldFaceHole({
-          id: `${excPairId}:cam-housing`,
-          partId: seam.edgePanel.id,
-          frame: seam.edgePanel.frame3D,
-          widthMm: seam.edgePanel.widthMm,
-          thicknessMm: seam.edgePanel.thicknessMm,
-          worldEntryPoint: camFaceEntryWorld,
-          face: camHousingFace,
-          through: false,
-          diameterMm: profile.camHoleDiameterMm,
-          depthMm: profile.camHoleDepthMm,
-          note: 'Lůžko pro matici excentru Ø15 (Viditelná)',
-          jointPairId: excPairId,
-        });
-
-        seam.facePanel.cncOperations.push(boltFaceOp);
-        seam.edgePanel.cncOperations.push(boltEdgeOp, camHousingOp);
-        operations.push(boltFaceOp, boltEdgeOp, camHousingOp);
-        hardwareCounts.camBoltCount += 1;
-        hardwareCounts.camNutCount += 1;
-
-        matingPairs.push({
-          id: excPairId,
-          jointId: seam.jointId,
-          connectorKind: 'excentr',
-          seamPointWorld: fastSeamWorld,
-          inwardIntoEdgePanelWorld: seam.inwardIntoEdgePanel,
-          edgePanelId: seam.edgePanel.id,
-          edgeOperationId: boltEdgeOp.id,
-          facePanelId: seam.facePanel.id,
-          faceOperationId: boltFaceOp.id,
-          camHousingOperationId: camHousingOp.id,
-        });
-      }
+    const seamResult = projectSeamJoinery({
+      cabinetId: cabinet.id,
+      jointId: seam.jointId,
+      edgePanel: seam.edgePanel,
+      facePanel: seam.facePanel,
+      seamPointAtZ: seam.seamPointAtZ,
+      inwardIntoEdgePanel: seam.inwardIntoEdgePanel,
+      stations,
+      fastenerKind: mode.fastenerKind,
+      dowelMode: cabinet.joinery.dowelMode,
+      dowelEdgeDepthMm,
+      profile,
+      camHousingFace: chooseCamHousingFace(cabinet, seam.edgePanel, geometry),
     });
+
+    operations.push(...seamResult.operations);
+    matingPairs.push(...seamResult.matingPairs);
+    hardwareCounts = mergeJoineryHardwareCounts(hardwareCounts, seamResult.hardwareCounts);
   }
 
   return {

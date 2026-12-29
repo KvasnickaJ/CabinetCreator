@@ -103,6 +103,7 @@ export type CabinetPartRole =
   | 'puda'
   | 'trnoz'
   | 'zada'
+  | 'pricka'
   | 'police'
   | 'dvirka'
   | 'celo-zasuvky'
@@ -196,6 +197,101 @@ export interface ShelfConfig {
   shelfPinCode: string;
 }
 
+export type SharedDividerPinMode = 'shallow-8mm' | 'through' | 'stagger-z';
+
+export type System32RangeMode = 'around-shelf' | 'full-zone';
+
+export type SplitSizingMode = 'ratio' | 'fixed-mm';
+
+export type ShelfPositionMode = 'auto-even' | 'from-bottom-mm' | 'ratio';
+
+export interface System32Config {
+  /** Whether System 32 Ø5 mm pin rows are generated for adjustable shelves in this zone (default true). */
+  enabled?: boolean;
+  /** Vertical center-to-center pitch in mm (default 32 mm). */
+  pitchMm?: number;
+  /** Front pin column offset from cabinet front edge in mm (default 50 mm). */
+  frontOffsetMm?: number;
+  /** Rear pin column offset from zone clear rear boundary in mm (default 50 mm). */
+  rearOffsetMm?: number;
+  /** Shelf pin hole diameter in mm (default 5 mm). */
+  holeDiameterMm?: number;
+  /** Blind shelf pin hole depth on non-colliding walls in mm (default 10 mm). */
+  holeDepthMm?: number;
+  /** 'around-shelf' drills ±aroundShelfCount steps around each adjustable shelf; 'full-zone' spans the entire zone height. */
+  rangeMode?: System32RangeMode;
+  /** Number of 32 mm steps above and below each adjustable shelf when rangeMode === 'around-shelf' (default 3). */
+  aroundShelfCount?: number;
+  /** Collision prevention strategy when opposing zones share an interior divider (default profile.sharedDividerPinMode). */
+  sharedDividerPinMode?: SharedDividerPinMode;
+  /** Minimum clearance from zone bottom/top faces to outermost pin holes in mm (default 32 mm). */
+  edgeClearanceMm?: number;
+}
+
+export interface InteriorJointOverride {
+  visibility?: JointVisibility;
+  method?: JoineryMethod;
+  dowelMode?: DowelMode;
+  camHousingFace?: 'auto' | CncFace;
+}
+
+export interface ZoneShelfItem {
+  id: string;
+  kind: 'fixed' | 'adjustable';
+  positionMode: ShelfPositionMode;
+  /** Height from zone minY to shelf underside in mm when positionMode === 'from-bottom-mm'. */
+  positionMm?: number;
+  /** Relative vertical ratio in (0, 1) inside the zone when positionMode === 'ratio'. */
+  ratio?: number;
+  /** Side clearance per side for adjustable shelves in mm (default 1 mm -> 2 mm total narrower). */
+  sideClearanceMm?: number;
+  /** Front edge setback from cabinet front for adjustable shelves in mm (default 2 mm). */
+  setbackFrontMm?: number;
+  /** Hardware SKU for adjustable shelf pins (default profile.shelfPinCode = 'M0100121', or 'M0100203'). */
+  shelfPinCode?: string;
+  /** Optional joinery override for fixed shelves ('Pevná police'). */
+  jointOverride?: InteriorJointOverride;
+  /** Optional user-facing label. */
+  label?: string;
+}
+
+export interface LayoutZoneNode {
+  id: string;
+  kind: 'zone';
+  shelves: ZoneShelfItem[];
+  system32?: System32Config;
+  label?: string;
+}
+
+export interface LayoutSplitVerticalNode {
+  id: string;
+  kind: 'split-vertical';
+  sizingMode: SplitSizingMode;
+  /** Child weights ('ratio') or clear widths in mm ('fixed-mm'), left to right. */
+  sizes: number[];
+  children: LayoutNode[];
+  /** Optional joinery override per vertical divider index (0 = divider between child 0 and child 1). */
+  dividerJointOverrides?: Record<number, InteriorJointOverride>;
+  label?: string;
+}
+
+export interface LayoutSplitHorizontalNode {
+  id: string;
+  kind: 'split-horizontal';
+  sizingMode: SplitSizingMode;
+  /** Child weights ('ratio') or clear heights in mm ('fixed-mm'), bottom to top. */
+  sizes: number[];
+  children: LayoutNode[];
+  /** Optional joinery override per horizontal divider index (0 = divider between child 0 and child 1). */
+  dividerJointOverrides?: Record<number, InteriorJointOverride>;
+  label?: string;
+}
+
+export type LayoutNode =
+  | LayoutZoneNode
+  | LayoutSplitVerticalNode
+  | LayoutSplitHorizontalNode;
+
 export type DoorMountType = 'naložená' | 'polonaložená' | 'vložená';
 
 export type DoorOpeningSide = 'levá' | 'pravá' | 'dvoukřídlá';
@@ -237,6 +333,10 @@ export interface HardwareProfile {
   confirmatDiameterMm: number;
   confirmatLengthMm: number;
   system32PitchMm: number;
+  shelfPinCode: string;
+  shelfPinHoleDiameterMm: number;
+  shelfPinHoleDepthMm: number;
+  sharedDividerPinMode: SharedDividerPinMode;
 }
 
 export interface CabinetConfig {
@@ -258,9 +358,13 @@ export interface CabinetConfig {
   joinery: JoineryConfig;
   grainOrientation: PanelGrainOrientation;
   panelGrainOverrides: PanelGrainSettings;
+  /** Optional per-panelKey grain overrides (e.g. 'pricka-1', 'pevna-police-1', 'prestavitelna-police-1'). */
+  panelKeyGrainOverrides?: Partial<Record<string, PanelGrainOrientation>>;
   defaultEdgeBanding: EdgeBandingSpec;
   panelEdgeOverrides?: Partial<Record<string, PanelEdgeOverride>>;
   shelves: ShelfConfig;
+  /** Optional recursive 2D interior split tree (vertical/horizontal dividers, fixed & adjustable shelves, System 32). */
+  interior?: LayoutNode;
   doors: DoorConfig;
   drawers: DrawerConfig[];
   hardwareProfileId: string;

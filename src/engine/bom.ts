@@ -110,6 +110,8 @@ export interface CabinetBomContribution {
   panels: CalculatedPanel[];
   profile: HardwareProfile;
   joineryCounts: JoineryHardwareCounts;
+  /** Optional shelf-pin SKU quantities for a single cabinet instance (e.g. { M0100121: 8 }). */
+  shelfPinCountsByCode?: Record<string, number>;
 }
 
 function roundCurrency(value: number): number {
@@ -256,6 +258,13 @@ export function buildProjectBom(
     const legs = computeCabinetLegAndClipCounts(cabinet);
     addHardwareQty(legs.legCode, legs.legCount * cabQty);
     addHardwareQty(legs.clipCode, legs.clipCount * cabQty);
+
+    // Hardware from adjustable shelf pins (M0100121 / M0100203)
+    if (contrib.shelfPinCountsByCode) {
+      for (const [pinCode, pinQty] of Object.entries(contrib.shelfPinCountsByCode)) {
+        addHardwareQty(pinCode, pinQty * cabQty);
+      }
+    }
 
     // Panels & ABS edges
     for (const panel of contrib.panels) {

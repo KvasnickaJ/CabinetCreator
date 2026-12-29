@@ -19,6 +19,7 @@ export const DEFAULT_HARDWARE_CODES = {
   plinthLegs: ['M0901147', 'M0901757', 'M0901148'] as const,
   plinthClips: ['M0901149', 'M0901150'] as const,
   shelfPin: 'M0100121',
+  shelfPinLocking: 'M0100203',
   hingeOverlay: 'M0900296',
   hingeHalfOverlay: 'M0900136',
   hingeInset: 'M0900275',
@@ -59,6 +60,10 @@ export const DEFAULT_HARDWARE_PROFILES: HardwareProfile[] = [
     confirmatDiameterMm: 7,
     confirmatLengthMm: 50,
     system32PitchMm: 32,
+    shelfPinCode: DEFAULT_HARDWARE_CODES.shelfPin,
+    shelfPinHoleDiameterMm: 5,
+    shelfPinHoleDepthMm: 10,
+    sharedDividerPinMode: 'shallow-8mm',
   },
   {
     id: 'standard-120-slide',
@@ -81,6 +86,10 @@ export const DEFAULT_HARDWARE_PROFILES: HardwareProfile[] = [
     confirmatDiameterMm: 7,
     confirmatLengthMm: 50,
     system32PitchMm: 32,
+    shelfPinCode: DEFAULT_HARDWARE_CODES.shelfPin,
+    shelfPinHoleDiameterMm: 5,
+    shelfPinHoleDepthMm: 10,
+    sharedDividerPinMode: 'shallow-8mm',
   },
   {
     id: 'standard-150-screw',
@@ -103,6 +112,10 @@ export const DEFAULT_HARDWARE_PROFILES: HardwareProfile[] = [
     confirmatDiameterMm: 7,
     confirmatLengthMm: 50,
     system32PitchMm: 32,
+    shelfPinCode: DEFAULT_HARDWARE_CODES.shelfPin,
+    shelfPinHoleDiameterMm: 5,
+    shelfPinHoleDepthMm: 10,
+    sharedDividerPinMode: 'shallow-8mm',
   },
 ];
 
@@ -170,6 +183,7 @@ export interface ResolvedProfileHardware {
   confirmat?: HardwareItem;
   plinthLeg?: HardwareItem;
   plinthClip?: HardwareItem;
+  shelfPin?: HardwareItem;
 }
 
 export function resolveProfileHardwareItems(
@@ -184,5 +198,6 @@ export function resolveProfileHardwareItems(
     confirmat: byCode.get(profile.confirmatCode),
     plinthLeg: byCode.get(profile.defaultLegCode),
     plinthClip: byCode.get(profile.defaultClipCode),
+    shelfPin: byCode.get(profile.shelfPinCode),
   };
 }
