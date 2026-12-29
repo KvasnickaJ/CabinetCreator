@@ -10,14 +10,14 @@ window.__AI_WORKFLOW_DATA__ = {
   "domain": "software",
   "est_budget_hours": 72,
   "prompt_for_telemetry": false,
-  "generated_at": "2026-12-29T22:20:53Z",
+  "generated_at": "2026-12-29T22:26:02Z",
   "summary": {
-    "total_parts": 5,
+    "total_parts": 7,
     "passed_parts": 5,
     "awaiting_human_parts": 0,
     "total_est_human_hours": 72,
     "passed_est_human_hours": 50,
-    "unplanned_reserved_hours": 22,
+    "unplanned_reserved_hours": 8,
     "progress_pct": 69.44,
     "plan_state": "staged",
     "is_staged": true,
@@ -258,6 +258,60 @@ window.__AI_WORKFLOW_DATA__ = {
       },
       "subplan": null,
       "qualified_id": "part-05"
+    },
+    "part-06": {
+      "schema_version": 2,
+      "part_id": "part-06",
+      "title": "Pure Fronts Engine (Doors with 4-Side Overlays/Hinges & StrongBox/StrongRoll Drawers)",
+      "tier": "Heavy",
+      "effort": "Max",
+      "depends_on": [
+        "part-05"
+      ],
+      "est_human_hours": 8,
+      "status": "pending",
+      "branch": null,
+      "handover_ids": [],
+      "verified_cmd": null,
+      "updated_at": null,
+      "attempts": [],
+      "totals": {
+        "ai_credits": null,
+        "tokens_in": null,
+        "tokens_out": null,
+        "tokens_total": null,
+        "ai_minutes": null,
+        "human_minutes": null
+      },
+      "subplan": null,
+      "qualified_id": "part-06"
+    },
+    "part-07": {
+      "schema_version": 2,
+      "part_id": "part-07",
+      "title": "Doors & Drawers UI, Front/Drawer Material Pickers, 3D/2D & CNC Visuals + Storage Migration",
+      "tier": "Balanced",
+      "effort": "Medium",
+      "depends_on": [
+        "part-06"
+      ],
+      "est_human_hours": 6,
+      "status": "pending",
+      "branch": null,
+      "handover_ids": [],
+      "verified_cmd": null,
+      "updated_at": null,
+      "attempts": [],
+      "totals": {
+        "ai_credits": null,
+        "tokens_in": null,
+        "tokens_out": null,
+        "tokens_total": null,
+        "ai_minutes": null,
+        "human_minutes": null
+      },
+      "subplan": null,
+      "qualified_id": "part-07"
     }
   }
 };
