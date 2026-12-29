@@ -1,451 +1,626 @@
-import { useMemo, useState } from 'react';
-import materialsData from './data/materials.json';
-import hardwareData from './data/hardware.json';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CabinetList } from './components/CabinetList';
+import { CabinetPreview2D, type PreviewViewMode } from './components/CabinetPreview2D';
+import { CarcassConfigForm } from './components/CarcassConfigForm';
+import { CncPartViewerSvg } from './components/CncPartViewerSvg';
+import { HardwareBomTab } from './components/HardwareBomTab';
+import { HardwareSettingsModal } from './components/HardwareSettingsModal';
+import { MaterialPicker } from './components/MaterialPicker';
+import { OrderEntryTab } from './components/OrderEntryTab';
+import { ValidationBanner } from './components/ValidationBanner';
 import {
-  DEFAULT_DOWEL_EDGE_DEPTH_MM,
-  DEFAULT_HARDWARE_PROFILES,
-  resolveProfileHardwareItems,
-} from './data/hardwareProfiles';
+  calculateProject,
+  getDefaultHardwareCatalog,
+  getDefaultMaterialsCatalog,
+} from './engine';
+import type { CabinetConfig, HardwareProfile, MaterialItem, Project } from './types/cabinet';
+import { computeWholeBoardTotals, formatCurrencyCz } from './utils/clipboard';
 import {
-  CNC_TABLE_HEADERS,
-  type HardwareCategory,
-  type HardwareItem,
-  type MaterialCategory,
-  type MaterialItem,
-} from './types/cabinet';
+  createDefaultCabinet,
+  createDefaultWorkspaceState,
+  duplicateCabinet,
+  loadWorkspaceState,
+  parseImportedProjectJson,
+  saveWorkspaceState,
+  serializeProjectForExport,
+  type WorkspaceState,
+} from './utils/storage';
 
-const materials = materialsData as MaterialItem[];
-const hardware = hardwareData as HardwareItem[];
-
-const MATERIAL_CATEGORIES: MaterialCategory[] = [
-  'DTDL',
-  'DTDS',
-  'HDF',
-  'HPL',
-  'MDF',
-  'MDFL',
-  'PD',
-  'PT',
-  'PV',
-  'SPÁROVKA',
-  'ZAS',
-];
-
-const HARDWARE_CATEGORIES: HardwareCategory[] = [
-  'Kolečka',
-  'Nožky a kluzáky',
-  'Ostatní',
-  'Panty',
-  'Plastové komponenty',
-  'Spojovací kování a materiál',
-  'Úchytky a madla',
-  'Výsuvy',
-  'Zámky',
-];
-
-type ActiveTab = 'materials' | 'hardware';
-
-function formatGrainLabel(direction: MaterialItem['defaultGrainDirection']): string {
-  return direction === 'po-delce' ? 'Po délce' : 'Libovolně';
-}
-
-function formatSpecs(item: HardwareItem): string {
-  const parts: string[] = [];
-  if (item.specs.diameterMm != null) parts.push(`Ø ${item.specs.diameterMm} mm`);
-  if (item.specs.lengthMm != null) parts.push(`L ${item.specs.lengthMm} mm`);
-  if (item.specs.sideHeightMm != null) parts.push(`bočnice ${item.specs.sideHeightMm} mm`);
-  if (item.specs.heightMm != null) parts.push(`výška ${item.specs.heightMm} mm`);
-  if (item.specs.mountingSpacingMm != null) {
-    parts.push(`rozteč ${item.specs.mountingSpacingMm} mm`);
-  }
-  if (item.specs.openingAngleDeg != null) parts.push(`úhel ${item.specs.openingAngleDeg}°`);
-  if (item.specs.boardThicknessMm?.length) {
-    parts.push(`deska ${item.specs.boardThicknessMm.join('/')} mm`);
-  }
-  return parts.join(' · ');
-}
+type MainTab = 'configurator' | 'order' | 'bom';
+type CanvasMode = 'overview' | 'cnc';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('materials');
-  const [materialQuery, setMaterialQuery] = useState('');
-  const [materialCategory, setMaterialCategory] = useState<MaterialCategory | 'ALL'>('ALL');
-  const [onlyAvailable, setOnlyAvailable] = useState(false);
-  const [showAllMaterials, setShowAllMaterials] = useState(false);
+  const materials = useMemo(() => getDefaultMaterialsCatalog(), []);
+  const hardwareCatalog = useMemo(() => getDefaultHardwareCatalog(), []);
 
-  const [hardwareQuery, setHardwareQuery] = useState('');
-  const [hardwareCategory, setHardwareCategory] = useState<HardwareCategory | 'ALL'>('ALL');
+  const [workspace, setWorkspace] = useState<WorkspaceState>(() => loadWorkspaceState());
+  const [activeTab, setActiveTab] = useState<MainTab>('configurator');
+  const [canvasMode, setCanvasMode] = useState<CanvasMode>('overview');
+  const [overviewMode, setOverviewMode] = useState<PreviewViewMode>('3d');
+  const [isInspectorOpen, setIsInspectorOpen] = useState(true);
+  const [selectedPanelId, setSelectedPanelId] = useState<string>('');
+  const [materialPickerTarget, setMaterialPickerTarget] = useState<'carcass' | 'back' | null>(
+    null,
+  );
+  const [isHardwareModalOpen, setIsHardwareModalOpen] = useState(false);
+  const [importStatus, setImportStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const availableCount = useMemo(() => materials.filter((item) => item.available).length, []);
-  const featuredCount = useMemo(() => materials.filter((item) => item.isFeatured).length, []);
+  useEffect(() => {
+    saveWorkspaceState(workspace);
+  }, [workspace]);
 
-  const filteredMaterials = useMemo(() => {
-    const q = materialQuery.trim().toLowerCase();
-    return materials.filter((item) => {
-      if (materialCategory !== 'ALL' && item.category !== materialCategory) return false;
-      if (onlyAvailable && !item.available) return false;
-      if (!q) return true;
-      return (
-        item.name.toLowerCase().includes(q) ||
-        (item.manufacturer?.toLowerCase().includes(q) ?? false) ||
-        (item.decorCode?.toLowerCase().includes(q) ?? false)
-      );
-    });
-  }, [materialQuery, materialCategory, onlyAvailable]);
-
-  const visibleMaterials = showAllMaterials ? filteredMaterials : filteredMaterials.slice(0, 60);
-
-  const filteredHardware = useMemo(() => {
-    const q = hardwareQuery.trim().toLowerCase();
-    return hardware.filter((item) => {
-      if (hardwareCategory !== 'ALL' && item.category !== hardwareCategory) return false;
-      if (!q) return true;
-      return (
-        item.code.toLowerCase().includes(q) ||
-        item.name.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q)
-      );
-    });
-  }, [hardwareQuery, hardwareCategory]);
-
-  const defaultProfile = DEFAULT_HARDWARE_PROFILES[0];
-  const resolvedDefault = useMemo(
-    () => resolveProfileHardwareItems(defaultProfile, hardware),
-    [defaultProfile],
+  const calculation = useMemo(
+    () =>
+      calculateProject(workspace.project, {
+        materials,
+        hardware: hardwareCatalog,
+        profiles: workspace.hardwareProfiles,
+      }),
+    [workspace.project, workspace.hardwareProfiles, materials, hardwareCatalog],
   );
 
+  const wholeTotals = useMemo(() => computeWholeBoardTotals(calculation.bom), [calculation.bom]);
+
+  const activeCabinetCalc =
+    calculation.cabinets.find((c) => c.cabinet.id === workspace.selectedCabinetId) ??
+    calculation.cabinets[0];
+
+  const activeCabinet = activeCabinetCalc.cabinet;
+
+  const effectiveSelectedPanelId = activeCabinetCalc.panels.some(
+    (p) => p.id === selectedPanelId,
+  )
+    ? selectedPanelId
+    : '';
+
+  const updateProject = (updater: (prev: Project) => Project, nextSelectedCabinetId?: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      project: {
+        ...updater(prev.project),
+        updatedAt: new Date().toISOString(),
+      },
+      selectedCabinetId: nextSelectedCabinetId ?? prev.selectedCabinetId,
+    }));
+  };
+
+  const handleUpdateProjectMeta = (
+    patch: Partial<Pick<Project, 'name' | 'customerNote'>>,
+  ) => {
+    updateProject((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleUpdateCabinet = (updated: CabinetConfig) => {
+    updateProject((prev) => ({
+      ...prev,
+      cabinets: prev.cabinets.map((cab) => (cab.id === updated.id ? updated : cab)),
+    }));
+  };
+
+  const handleAddCabinet = () => {
+    const nextIndex = workspace.project.cabinets.length + 1;
+    const added = createDefaultCabinet(
+      nextIndex,
+      workspace.project.defaultHardwareProfileId,
+      materials,
+    );
+    updateProject(
+      (prev) => ({
+        ...prev,
+        cabinets: [...prev.cabinets, added],
+      }),
+      added.id,
+    );
+  };
+
+  const handleDuplicateCabinet = (cabinetId: string) => {
+    const source = workspace.project.cabinets.find((c) => c.id === cabinetId);
+    if (!source) return;
+    const copy = duplicateCabinet(source);
+    updateProject(
+      (prev) => ({
+        ...prev,
+        cabinets: [...prev.cabinets, copy],
+      }),
+      copy.id,
+    );
+  };
+
+  const handleDeleteCabinet = (cabinetId: string) => {
+    if (workspace.project.cabinets.length <= 1) return;
+    const remaining = workspace.project.cabinets.filter((c) => c.id !== cabinetId);
+    const nextSelected =
+      workspace.selectedCabinetId === cabinetId
+        ? remaining[0].id
+        : workspace.selectedCabinetId;
+    updateProject(
+      (prev) => ({
+        ...prev,
+        cabinets: remaining,
+      }),
+      nextSelected,
+    );
+  };
+
+  const handleExportJson = () => {
+    const json = serializeProjectForExport(workspace.project, workspace.hardwareProfiles);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const safeName =
+      workspace.project.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/gi, '-')
+        .replace(/^-+|-+$/g, '') || 'projekt-skrinky';
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${safeName}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      const imported = parseImportedProjectJson(content);
+      setWorkspace({
+        project: imported.project,
+        hardwareProfiles: imported.hardwareProfiles,
+        selectedCabinetId: imported.project.cabinets[0].id,
+      });
+      setImportStatus({ kind: 'ok', text: `Načteno: ${file.name}` });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Nepodařilo se načíst soubor JSON.';
+      setImportStatus({ kind: 'err', text: msg });
+    } finally {
+      event.target.value = '';
+    }
+  };
+
+  const handleResetProject = () => {
+    setWorkspace(createDefaultWorkspaceState());
+    setImportStatus(null);
+  };
+
+  const handleSelectMaterial = (material: MaterialItem) => {
+    if (materialPickerTarget === 'carcass') {
+      handleUpdateCabinet({
+        ...activeCabinet,
+        carcassMaterialId: material.id,
+        frontMaterialId: material.id,
+      });
+    } else if (materialPickerTarget === 'back') {
+      handleUpdateCabinet({
+        ...activeCabinet,
+        backMaterialId: material.id,
+        back: {
+          ...activeCabinet.back,
+          materialId: material.id,
+          grooveWidthMm: material.thicknessMm,
+          grooveDepthMm: 12,
+        },
+      });
+    }
+  };
+
+  const handleSaveHardwareProfile = (updatedProfile: HardwareProfile, applyToCabinet: boolean) => {
+    setWorkspace((prev) => {
+      const exists = prev.hardwareProfiles.some((p) => p.id === updatedProfile.id);
+      const nextProfiles = exists
+        ? prev.hardwareProfiles.map((p) => (p.id === updatedProfile.id ? updatedProfile : p))
+        : [...prev.hardwareProfiles, updatedProfile];
+
+      const nextCabinets = applyToCabinet
+        ? prev.project.cabinets.map((cab) =>
+            cab.id === activeCabinet.id
+              ? {
+                  ...cab,
+                  hardwareProfileId: updatedProfile.id,
+                  joinery: {
+                    ...cab.joinery,
+                    hardwareProfileId: updatedProfile.id,
+                    dowelEdgeDepthMm: updatedProfile.defaultDowelEdgeDepthMm,
+                    fastenerDowelSpacingMm: updatedProfile.system32PitchMm,
+                  },
+                }
+              : cab,
+          )
+        : prev.project.cabinets;
+
+      return {
+        ...prev,
+        hardwareProfiles: nextProfiles,
+        project: {
+          ...prev.project,
+          cabinets: nextCabinets,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    });
+  };
+
+  const totalPieces = calculation.cutList.reduce((acc, item) => acc + item.quantity, 0);
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-xs font-semibold tracking-wide text-emerald-700 uppercase">
-              truhlarske-prirezy.cz · Ověření katalogu
-            </p>
-            <h1 className="mt-1 text-2xl font-bold text-slate-900">
-              Konfigurátor skříněk — Katalog materiálů a kování
-            </h1>
+    <div className="min-h-screen bg-slate-100 text-slate-900">
+      {/* Row 1: Set Name + Main Section Selector + Project JSON Actions */}
+      <header className="border-b border-slate-300 bg-white">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:px-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="sr-only">Konfigurátor skříněk</h1>
+            <span className="text-xs font-bold tracking-tight text-emerald-700">
+              Konfigurátor skříněk
+            </span>
+            <span className="text-slate-300">|</span>
+
+            <label className="sr-only" htmlFor="project-name-input">
+              Název projektu
+            </label>
+            <input
+              id="project-name-input"
+              type="text"
+              aria-label="Název projektu"
+              value={workspace.project.name}
+              onChange={(e) => handleUpdateProjectMeta({ name: e.target.value })}
+              className="w-44 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-900 focus:border-emerald-600 focus:outline-none"
+            />
+
+            <label className="sr-only" htmlFor="project-note-input">
+              Poznámka k zakázce
+            </label>
+            <input
+              id="project-note-input"
+              type="text"
+              aria-label="Poznámka k zakázce"
+              value={workspace.project.customerNote ?? ''}
+              placeholder="Poznámka k zakázce..."
+              onChange={(e) => handleUpdateProjectMeta({ customerNote: e.target.value })}
+              className="hidden w-40 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-800 focus:border-emerald-600 focus:bg-white focus:outline-none sm:block"
+            />
           </div>
-          <div className="flex flex-wrap gap-3 text-sm">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="text-slate-500">Materiály: </span>
-              <strong className="font-semibold text-slate-900">{materials.length}</strong>
-              <span className="ml-2 text-xs text-slate-500">
-                (dostupných {availableCount}, doporučených {featuredCount})
+
+          <nav
+            className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5"
+            role="tablist"
+            aria-label="Hlavní sekce konfigurátoru"
+          >
+            {(
+              [
+                { id: 'configurator', label: 'Konfigurátor a 2D / CNC náhled' },
+                { id: 'order', label: 'Zadání do truhlarske-prirezy.cz' },
+                { id: 'bom', label: 'Seznam kování' },
+              ] as const
+            ).map((tab) => {
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition ${
+                    selected
+                      ? 'bg-emerald-700 text-white shadow-2xs'
+                      : 'text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Export .json
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Import .json
+            </button>
+            <button
+              type="button"
+              onClick={handleResetProject}
+              className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
+            >
+              Nový projekt
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportFileChange}
+              className="hidden"
+              aria-label="Importovat projekt ze souboru JSON"
+            />
+          </div>
+        </div>
+
+        {/* Row 2: Compact Price & Validation Bar */}
+        <div className="border-t border-slate-200 bg-slate-50 px-3 py-1 text-[11px] sm:px-4">
+          <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1.5">
+                <span className="font-medium text-emerald-900">
+                  Odhad celé desky + kování s 21% DPH:
+                </span>
+                <strong className="font-bold tabular-nums text-emerald-950">
+                  {formatCurrencyCz(wholeTotals.totalWholeBoardsAndHardwareInclVat)}
+                </strong>
+                <span className="text-slate-500">
+                  (bez DPH {formatCurrencyCz(wholeTotals.totalWholeBoardsAndHardwareExclVat)})
+                </span>
+              </div>
+
+              <span className="hidden text-slate-300 md:inline">|</span>
+              <span className="hidden text-slate-600 md:inline">
+                Skladová čistá plocha + kování:{' '}
+                <strong className="tabular-nums text-slate-800">
+                  {formatCurrencyCz(calculation.bom.totals.totalInclVat)}
+                </strong>
               </span>
             </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="text-slate-500">Kování: </span>
-              <strong className="font-semibold text-slate-900">{hardware.length}</strong>
-              <span className="ml-2 text-xs text-slate-500">
-                ({HARDWARE_CATEGORIES.length} kategorií)
+
+            <div className="flex items-center gap-2">
+              {importStatus && (
+                <span
+                  role={importStatus.kind === 'err' ? 'alert' : 'status'}
+                  className={
+                    importStatus.kind === 'err' ? 'text-rose-700' : 'text-emerald-700'
+                  }
+                >
+                  {importStatus.text}
+                </span>
+              )}
+              <span className="text-slate-600">
+                {workspace.project.cabinets.length} skř. / {totalPieces} přířezů
+              </span>
+              <span
+                className={`rounded border px-2 py-0.5 font-semibold ${
+                  calculation.validation.errors.length > 0
+                    ? 'border-rose-300 bg-rose-50 text-rose-800'
+                    : calculation.validation.warnings.length > 0
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {calculation.validation.errors.length > 0
+                  ? `Chyby: ${calculation.validation.errors.length}`
+                  : calculation.validation.warnings.length > 0
+                    ? `Upozornění: ${calculation.validation.warnings.length}`
+                    : '✓ Validace bez chyb'}
               </span>
             </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-6 py-6">
-        <section className="grid gap-4 lg:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Výchozí profil kování ({defaultProfile.name})
-            </h2>
-            <p className="mt-1 text-xs text-slate-600">{defaultProfile.description}</p>
-            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
-              <div>
-                <dt className="text-slate-500">Táhlo excentru</dt>
-                <dd className="font-medium text-slate-900">
-                  {resolvedDefault.camBolt?.code} ({resolvedDefault.camBolt?.priceExclVat} Kč)
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500">Matice excentru</dt>
-                <dd className="font-medium text-slate-900">
-                  {resolvedDefault.camNut?.code} ({resolvedDefault.camNut?.priceExclVat} Kč)
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500">Kolík / kapsa</dt>
-                <dd className="font-medium text-slate-900">
-                  {resolvedDefault.dowel?.code} · hl. {DEFAULT_DOWEL_EDGE_DEPTH_MM} mm
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500">Konfirmát</dt>
-                <dd className="font-medium text-slate-900">
-                  {resolvedDefault.confirmat?.code} ({resolvedDefault.confirmat?.priceExclVat} Kč)
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500">Soklová noha</dt>
-                <dd className="font-medium text-slate-900">
-                  {resolvedDefault.plinthLeg?.code} (100/120/150 mm)
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500">Příchytka soklu</dt>
-                <dd className="font-medium text-slate-900">
-                  {resolvedDefault.plinthClip?.code} (M0901149 / M0901150)
-                </dd>
-              </div>
-            </dl>
-          </div>
+      {/* Row 3: Cabinets in Project as Page Tabs */}
+      <CabinetList
+        project={workspace.project}
+        calculation={calculation}
+        selectedCabinetId={activeCabinet.id}
+        onSelectCabinet={(cabId) => {
+          setWorkspace((prev) => ({ ...prev, selectedCabinetId: cabId }));
+          setSelectedPanelId('');
+        }}
+        onAddCabinet={handleAddCabinet}
+        onDuplicateCabinet={handleDuplicateCabinet}
+        onDeleteCabinet={handleDeleteCabinet}
+      />
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-            <h2 className="text-sm font-semibold text-slate-900">Schéma CNC operací pro export</h2>
-            <p className="mt-1 text-xs text-slate-600">
-              Sloupce připravené pro export vrtání a frézování na truhlarske-prirezy.cz:
-            </p>
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                    {CNC_TABLE_HEADERS.map((col) => (
-                      <th key={col} className="px-2 py-1.5 font-semibold">
-                        {col}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr className="text-slate-500">
-                    <td className="px-2 py-1.5">Horní</td>
-                    <td className="px-2 py-1.5">Vrtání</td>
-                    <td className="px-2 py-1.5">8</td>
-                    <td className="px-2 py-1.5">37</td>
-                    <td className="px-2 py-1.5">9</td>
-                    <td className="px-2 py-1.5">—</td>
-                    <td className="px-2 py-1.5">—</td>
-                    <td className="px-2 py-1.5">{DEFAULT_DOWEL_EDGE_DEPTH_MM}</td>
-                    <td className="px-2 py-1.5">P1</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-            <div className="flex gap-2" role="tablist" aria-label="Sekce katalogu">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'materials'}
-                onClick={() => setActiveTab('materials')}
-                className={`rounded-lg px-3.5 py-2 text-sm font-medium transition ${
-                  activeTab === 'materials'
-                    ? 'bg-emerald-700 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                Deskový materiál ({materials.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'hardware'}
-                onClick={() => setActiveTab('hardware')}
-                className={`rounded-lg px-3.5 py-2 text-sm font-medium transition ${
-                  activeTab === 'hardware'
-                    ? 'bg-emerald-700 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                Kování ({hardware.length})
-              </button>
-            </div>
-          </div>
-
-          {activeTab === 'materials' ? (
-            <div className="space-y-4 p-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <input
-                  type="search"
-                  value={materialQuery}
-                  onChange={(e) => {
-                    setMaterialQuery(e.target.value);
-                    setShowAllMaterials(false);
-                  }}
-                  placeholder="Hledat dekor, výrobce nebo kód..."
-                  aria-label="Hledat deskový materiál"
-                  className="min-w-64 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
-                />
-                <select
-                  value={materialCategory}
-                  onChange={(e) => {
-                    setMaterialCategory(e.target.value as MaterialCategory | 'ALL');
-                    setShowAllMaterials(false);
-                  }}
-                  aria-label="Kategorie materiálu"
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+      <main className="mx-auto max-w-[1600px] px-3 pb-4 sm:px-4">
+        {activeTab === 'configurator' && (
+          <div className="overflow-hidden rounded-b-xl rounded-tr-xl border border-slate-300 bg-white shadow-xs">
+            {/* Fusion 360-style Viewport & Inspector Header */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/80 px-3 py-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5"
+                  role="group"
+                  aria-label="Hlavní režim náhledu"
                 >
-                  <option value="ALL">Všechny kategorie ({materials.length})</option>
-                  {MATERIAL_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-                <label className="flex items-center gap-2 text-sm text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={onlyAvailable}
-                    onChange={(e) => setOnlyAvailable(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-emerald-700"
-                  />
-                  Pouze dostupné
-                </label>
-              </div>
-
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>
-                  Zobrazeno {visibleMaterials.length} z {filteredMaterials.length} nalezených
-                  položek
-                </span>
-                {filteredMaterials.length > 60 && !showAllMaterials && (
                   <button
                     type="button"
-                    onClick={() => setShowAllMaterials(true)}
-                    className="font-medium text-emerald-700 hover:underline"
+                    aria-pressed={canvasMode === 'overview'}
+                    onClick={() => setCanvasMode('overview')}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                      canvasMode === 'overview'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
                   >
-                    Zobrazit všech {filteredMaterials.length} položek
+                    Přehled skříňky
                   </button>
+                  <button
+                    type="button"
+                    aria-pressed={canvasMode === 'cnc'}
+                    onClick={() => setCanvasMode('cnc')}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                      canvasMode === 'cnc'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    CNC výkres dílce
+                  </button>
+                </div>
+
+                {canvasMode === 'overview' && (
+                  <div
+                    className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5"
+                    role="group"
+                    aria-label="Přepnutí pohledu skříňky"
+                  >
+                    {(
+                      [
+                        { id: '3d', label: '3D pohled' },
+                        { id: 'both-2d', label: '2D oba pohledy' },
+                      ] as const
+                    ).map((mode) => {
+                      const active = overviewMode === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setOverviewMode(mode.id)}
+                          className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                            active
+                              ? 'bg-emerald-700 text-white'
+                              : 'text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600 uppercase">
-                      <th className="px-3 py-2">ID</th>
-                      <th className="px-3 py-2">Název materiálu</th>
-                      <th className="px-3 py-2">Kat.</th>
-                      <th className="px-3 py-2">Tl.</th>
-                      <th className="px-3 py-2">Formát (mm)</th>
-                      <th className="px-3 py-2">Směr vláken</th>
-                      <th className="px-3 py-2">Cena bez DPH</th>
-                      <th className="px-3 py-2">Stav</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {visibleMaterials.map((item) => (
-                      <tr key={item.id} className="hover:bg-slate-50">
-                        <td className="px-3 py-2 font-mono text-xs text-slate-500">{item.id}</td>
-                        <td className="px-3 py-2">
-                          <span className={item.isFeatured ? 'font-semibold text-slate-900' : ''}>
-                            {item.name}
-                          </span>
-                          {item.note && (
-                            <span className="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
-                              {item.note}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-xs font-medium text-slate-700">
-                          {item.category}
-                        </td>
-                        <td className="px-3 py-2 tabular-nums">{item.thicknessMm} mm</td>
-                        <td className="px-3 py-2 text-xs tabular-nums text-slate-600">
-                          {item.maxX} × {item.maxY}
-                        </td>
-                        <td className="px-3 py-2 text-xs">
-                          {formatGrainLabel(item.defaultGrainDirection)}
-                        </td>
-                        <td className="px-3 py-2 font-medium tabular-nums">
-                          {item.priceExclVat} Kč / {item.unit}
-                        </td>
-                        <td className="px-3 py-2 text-xs">
-                          {item.available ? (
-                            <span className="rounded bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
-                              Dostupný
-                            </span>
-                          ) : (
-                            <span className="rounded bg-rose-50 px-2 py-0.5 font-medium text-rose-700">
-                              Nedostupné
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-4 p-4">
-              <div className="flex flex-wrap items-center gap-3">
-                <input
-                  type="search"
-                  value={hardwareQuery}
-                  onChange={(e) => setHardwareQuery(e.target.value)}
-                  placeholder="Hledat kód M... nebo název kování..."
-                  aria-label="Hledat kování"
-                  className="min-w-64 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
-                />
-                <select
-                  value={hardwareCategory}
-                  onChange={(e) => setHardwareCategory(e.target.value as HardwareCategory | 'ALL')}
-                  aria-label="Kategorie kování"
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              <div className="flex items-center gap-2">
+                <span className="hidden text-[11px] font-medium text-slate-600 md:inline">
+                  {activeCabinet.name} · {activeCabinet.widthMm} × {activeCabinet.heightMm} ×{' '}
+                  {activeCabinet.depthMm} mm
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsInspectorOpen((open) => !open)}
+                  aria-expanded={isInspectorOpen}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  <option value="ALL">Všechny kategorie ({hardware.length})</option>
-                  {HARDWARE_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="text-xs text-slate-500">
-                Zobrazeno {filteredHardware.length} z {hardware.length} položek kování
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600 uppercase">
-                      <th className="px-3 py-2">Kód</th>
-                      <th className="px-3 py-2">Název položky</th>
-                      <th className="px-3 py-2">Kategorie</th>
-                      <th className="px-3 py-2">Skladem</th>
-                      <th className="px-3 py-2">Cena bez DPH</th>
-                      <th className="px-3 py-2">Parametry a popis</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredHardware.map((item) => {
-                      const specSummary = formatSpecs(item);
-                      return (
-                        <tr key={item.code} className="hover:bg-slate-50">
-                          <td className="px-3 py-2 font-mono text-xs font-semibold text-slate-800">
-                            {item.code}
-                          </td>
-                          <td className="px-3 py-2 font-medium text-slate-900">{item.name}</td>
-                          <td className="px-3 py-2 text-xs text-slate-600">{item.category}</td>
-                          <td className="px-3 py-2 text-xs tabular-nums">
-                            {item.stockQty} {item.unit}
-                          </td>
-                          <td className="px-3 py-2 font-medium tabular-nums">
-                            {item.priceExclVat} Kč / {item.unit}
-                          </td>
-                          <td className="px-3 py-2 text-xs text-slate-600">
-                            {specSummary && (
-                              <div className="font-medium text-slate-800">{specSummary}</div>
-                            )}
-                            {item.description && <div className="mt-0.5">{item.description}</div>}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                  {isInspectorOpen ? 'Skrýt parametry' : 'Zobrazit parametry'}
+                </button>
               </div>
             </div>
-          )}
-        </section>
+
+            {/* Unified Viewport + Docked Right Inspector */}
+            <div className="flex flex-col lg:flex-row">
+              <div className="min-w-0 flex-1 bg-slate-50/70">
+                {canvasMode === 'overview' ? (
+                  <CabinetPreview2D
+                    calculation={activeCabinetCalc}
+                    selectedPanelId={effectiveSelectedPanelId}
+                    onSelectPanel={(panelId) => setSelectedPanelId(panelId)}
+                    viewMode={overviewMode}
+                    onViewModeChange={setOverviewMode}
+                  />
+                ) : (
+                  <CncPartViewerSvg
+                    panels={activeCabinetCalc.panels}
+                    selectedPanelId={effectiveSelectedPanelId}
+                    onSelectPanel={(panelId) => setSelectedPanelId(panelId)}
+                    validation={activeCabinetCalc.validation}
+                  />
+                )}
+
+                <div className="border-t border-slate-200 bg-white px-3 py-2">
+                  <ValidationBanner
+                    validation={activeCabinetCalc.validation}
+                    cabinetId={activeCabinet.id}
+                    title={`Kontrola skříňky „${activeCabinet.name}“`}
+                    onSelectPanel={(panelId) => {
+                      setSelectedPanelId(panelId);
+                      setCanvasMode('cnc');
+                    }}
+                  />
+                </div>
+              </div>
+
+              {isInspectorOpen && (
+                <aside
+                  aria-label="Boční panel nastavení skříňky"
+                  className="w-full shrink-0 border-t border-slate-200 bg-slate-50/90 lg:max-h-[calc(100vh-148px)] lg:w-[410px] lg:overflow-y-auto lg:border-t-0 lg:border-l xl:w-[440px]"
+                >
+                  <CarcassConfigForm
+                    cabinet={activeCabinet}
+                    carcassMaterial={activeCabinetCalc.carcassMaterial}
+                    backMaterial={activeCabinetCalc.backMaterial}
+                    calculatedPanels={activeCabinetCalc.panels}
+                    hardwareProfiles={workspace.hardwareProfiles}
+                    selectedPanelId={effectiveSelectedPanelId}
+                    onClearSelectedPanel={() => setSelectedPanelId('')}
+                    onChange={handleUpdateCabinet}
+                    onOpenCarcassMaterialPicker={() => setMaterialPickerTarget('carcass')}
+                    onOpenBackMaterialPicker={() => setMaterialPickerTarget('back')}
+                    onOpenHardwareModal={() => setIsHardwareModalOpen(true)}
+                  />
+                </aside>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'order' && (
+          <div className="rounded-b-xl rounded-tr-xl border border-slate-300 bg-white p-4 shadow-xs space-y-4">
+            <ValidationBanner
+              validation={calculation.validation}
+              title="Kontrola celého projektu před zadáním"
+              compact
+            />
+            <OrderEntryTab
+              calculation={calculation}
+              onInspectPanel={(cabId, panelId) => {
+                setWorkspace((prev) => ({ ...prev, selectedCabinetId: cabId }));
+                setSelectedPanelId(panelId);
+                setCanvasMode('cnc');
+                setActiveTab('configurator');
+              }}
+            />
+          </div>
+        )}
+
+        {activeTab === 'bom' && (
+          <div className="rounded-b-xl rounded-tr-xl border border-slate-300 bg-white p-4 shadow-xs">
+            <HardwareBomTab calculation={calculation} />
+          </div>
+        )}
       </main>
+
+      <MaterialPicker
+        key={materialPickerTarget ?? 'closed'}
+        isOpen={materialPickerTarget !== null}
+        title={
+          materialPickerTarget === 'back'
+            ? 'Výběr materiálu zad skříňky'
+            : 'Výběr materiálu korpusu'
+        }
+        materials={materials}
+        selectedMaterialId={
+          materialPickerTarget === 'back'
+            ? activeCabinetCalc.backMaterial.id
+            : activeCabinetCalc.carcassMaterial.id
+        }
+        onSelect={handleSelectMaterial}
+        onClose={() => setMaterialPickerTarget(null)}
+      />
+
+      <HardwareSettingsModal
+        isOpen={isHardwareModalOpen}
+        profiles={workspace.hardwareProfiles}
+        activeProfileId={
+          activeCabinet.joinery.hardwareProfileId ?? activeCabinet.hardwareProfileId
+        }
+        hardwareCatalog={hardwareCatalog}
+        onSaveProfile={handleSaveHardwareProfile}
+        onClose={() => setIsHardwareModalOpen(false)}
+      />
     </div>
   );
 }

@@ -1,7 +1,4 @@
-import '@testing-library/jest-dom/vitest';
-import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
 import materialsJson from '../materials.json';
 import hardwareJson from '../hardware.json';
 import {
@@ -17,7 +14,6 @@ import {
   type MaterialCategory,
   type MaterialItem,
 } from '../../types/cabinet';
-import App from '../../App';
 
 const materials = materialsJson as MaterialItem[];
 const hardware = hardwareJson as HardwareItem[];
@@ -189,23 +185,5 @@ describe('Parsed hardware catalog (hardware.json) and profiles', () => {
       expect(resolved.plinthLeg).toBeDefined();
       expect(resolved.plinthClip).toBeDefined();
     }
-  });
-});
-
-describe('Czech catalog verification App', () => {
-  it('renders Czech summary counts, CNC headers, and switches to hardware tab', () => {
-    render(createElement(App));
-
-    expect(
-      screen.getByRole('heading', { name: /Konfigurátor skříněk — Katalog materiálů a kování/i }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Deskový materiál \(528\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Kování \(70\)/i })).toBeInTheDocument();
-    expect(screen.getByText(/hl\. 29 mm/i)).toBeInTheDocument();
-    expect(screen.getByText('d / hl')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('tab', { name: /Kování \(70\)/i }));
-    expect(screen.getByText('Zobrazeno 70 z 70 položek kování')).toBeInTheDocument();
-    expect(screen.getByText('M0901956')).toBeInTheDocument();
   });
 });

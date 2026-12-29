@@ -10,15 +10,15 @@ window.__AI_WORKFLOW_DATA__ = {
   "domain": "software",
   "est_budget_hours": 72,
   "prompt_for_telemetry": false,
-  "generated_at": "2026-12-29T15:53:12Z",
+  "generated_at": "2026-12-29T17:06:39Z",
   "summary": {
     "total_parts": 3,
-    "passed_parts": 2,
+    "passed_parts": 3,
     "awaiting_human_parts": 0,
     "total_est_human_hours": 72,
-    "passed_est_human_hours": 20,
+    "passed_est_human_hours": 32,
     "unplanned_reserved_hours": 40,
-    "progress_pct": 27.78,
+    "progress_pct": 44.44,
     "plan_state": "staged",
     "is_staged": true,
     "has_subplans": false,
@@ -123,11 +123,11 @@ window.__AI_WORKFLOW_DATA__ = {
         "part-02"
       ],
       "est_human_hours": 12,
-      "status": "pending",
+      "status": "passed",
       "branch": "feat/cabinet-configurator",
       "handover_ids": [],
-      "verified_cmd": null,
-      "updated_at": "2026-12-29T15:53:05Z",
+      "verified_cmd": "npm run typecheck && npm run lint && npm test && npm run build && human bench/review verified",
+      "updated_at": "2026-12-29T17:06:29Z",
       "attempts": [
         {
           "attempt": 1,
@@ -140,6 +140,18 @@ window.__AI_WORKFLOW_DATA__ = {
           "human_minutes": null,
           "note": "Blocked on out-of-scope Part 01 App placeholder assertion in src/data/__tests__/catalog.test.ts",
           "timestamp": "2026-12-29T15:49:41Z"
+        },
+        {
+          "attempt": 2,
+          "outcome": "passed",
+          "ai_credits": null,
+          "tokens_in": null,
+          "tokens_out": null,
+          "tokens_total": null,
+          "ai_minutes": null,
+          "human_minutes": null,
+          "note": "Implemented Fusion 360-style Czech configurator UI with 3D BSP orbit/2D technical drawing, zoomable CNC SVG viewer, material swatches, whole-board BOM, and persistence",
+          "timestamp": "2026-12-29T17:06:29Z"
         }
       ],
       "totals": {
