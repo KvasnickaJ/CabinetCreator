@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>AI Workflow Progress</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --border:#334155; --ok:#22c55e; --info:#38bdf8; --warn:#f59e0b; --bad:#ef4444; --ready:#14b8a6; --human:#a855f7; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f8fafc; --card:#ffffff; --muted:#64748b; --text:#0f172a; --border:#e2e8f0; --human:#9333ea; } }
+  * { box-sizing:border-box; } body { margin:0; padding:24px; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.45; }
+  .wrap { max-width:1180px; margin:0 auto; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; }
+  .banner { border-color:var(--warn); background:#f59e0b18; }
+  .row { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; }
+  .kpi-label { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .kpi-val { font-size:22px; font-weight:700; margin-top:4px; }
+  .kpi-sub { font-size:12px; color:var(--muted); margin-top:2px; }
+  .bar { height:10px; background:var(--border); border-radius:99px; overflow:hidden; margin-top:10px; }
+  .bar > div { height:100%; background:linear-gradient(90deg,var(--ready),var(--ok)); transition:width .25s; }
+  table { width:100%; border-collapse:collapse; font-size:14px; } th,td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--border); vertical-align:middle; }
+  th { font-size:12px; color:var(--muted); text-transform:uppercase; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:600; }
+  .b-passed { background:#22c55e22; color:var(--ok); } .b-in_progress { background:#38bdf822; color:var(--info); }
+  .b-ready { background:#14b8a622; color:var(--ready); } .b-waiting { background:#64748b22; color:var(--muted); }
+  .b-awaiting_human { background:#a855f722; color:var(--human); }
+  .b-blocked { background:#ef444422; color:var(--bad); } .b-needs_amendment { background:#f59e0b22; color:var(--warn); }
+  button,input,textarea { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--border); border-radius:6px; padding:5px 9px; }
+  button { cursor:pointer; } button:hover:not(:disabled) { border-color:var(--info); } button:disabled { opacity:.45; cursor:not-allowed; }
+  button.active-pill { border-color:var(--info); background:#38bdf818; }
+  .btn-sm { font-size:12px; padding:3px 8px; } .muted { color:var(--muted); font-size:12px; }
+  .tree-list { display:grid; gap:8px; margin-top:10px; }
+  .tree-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--bg); cursor:pointer; }
+  .tree-row:hover { border-color:var(--info); } .tree-row.selected { border-color:var(--info); background:#38bdf814; }
+  .mini-bar { width:110px; height:7px; background:var(--border); border-radius:99px; overflow:hidden; }
+  .mini-bar > div { height:100%; background:linear-gradient(90deg,var(--ready),var(--ok)); }
+  .settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; margin-top:10px; }
+  .state-box { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:8px 10px; font-size:12px; max-height:130px; overflow:auto; }
+  label { display:grid; gap:4px; font-size:12px; color:var(--muted); }
+  label.toggle,.toggle { display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-size:13px; color:var(--text); border:1px solid var(--border); background:var(--bg); border-radius:6px; padding:5px 9px; cursor:pointer; user-select:none; }
+  label.toggle input,.toggle input { margin:0; padding:0; }
+  dialog { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:12px; padding:18px; max-width:600px; width:92%; }
+  dialog::backdrop { background:#0008; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="banner" class="card banner" hidden></div>
+  <div class="card">
+    <div class="row">
+      <div><h1 id="title" style="margin:0;font-size:20px;">AI Workflow Progress</h1><div id="meta" class="muted"></div></div>
+      <div class="row" style="gap:8px;"><span id="toast" class="muted"></span><span class="toggle"><label style="display:inline-flex;flex-direction:row;align-items:center;gap:6px;color:inherit;font-size:inherit;cursor:pointer;"><input type="checkbox" id="usdToggle" onchange="toggleUsd(this.checked)" /> USD Ref</label> ($<input id="usdRateInput" type="number" min="0" step="any" title="USD per AI credit" style="width:64px;padding:1px 4px;font-size:12px;" onchange="setUsdRate(this.value)" />/cr)</span><button type="button" id="sortBtn" onclick="toggleSort()">Order: Dependency</button><button type="button" onclick="resetOverrides()">Reset Local Overrides</button><button type="button" onclick="copyMarkdownReport()">Copy Markdown Report</button></div>
+    </div>
+    <div class="bar"><div id="pbar" style="width:0%"></div></div>
+  </div>
+  <div id="subplansCard" class="card" hidden></div>
+  <div id="kpis" class="grid"></div>
+  <div class="card" style="overflow-x:auto;">
+    <table><thead><tr><th>Part</th><th>Weight</th><th>Status / Order</th><th>Tier</th><th>AI Credits</th><th>Tokens</th><th>Time (AI / Human)</th><th>Actions</th></tr></thead><tbody id="tbody"></tbody></table>
+  </div>
+  <div id="compare" class="card"></div>
+</div>
+<dialog id="dlg"><form method="dialog" id="dlgForm" novalidate onsubmit="event.preventDefault(); saveOverride();" style="display:grid;gap:10px;">
+  <h3 id="dlgTitle" style="margin:0;">Edit Part Metrics</h3>
+  <div id="dlgState" class="state-box"></div>
+  <div class="settings" id="dlgFields"></div>
+  <div id="dlgNote" class="muted"></div>
+  <div id="dlgErr" style="color:var(--bad);font-size:12px;" hidden></div>
+  <div class="row" style="margin-top:6px;">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;"><button type="submit">Save Locally</button><button type="button" onclick="copyPartJson()">Copy status.json</button><button type="button" onclick="downloadPartJson()">Download status.json</button><button type="button" onclick="clearPartOverride()">Clear Override</button></div>
+    <button type="button" onclick="document.getElementById('dlg').close()">Close</button>
+  </div>
+</form></dialog>
+<dialog id="copyDlg"><form method="dialog" style="display:grid;gap:10px;">
+  <h3 style="margin:0;">Copy Text</h3>
+  <div class="muted">Clipboard access is restricted in this browser context. Press Ctrl/Cmd+C to copy:</div>
+  <textarea id="copyArea" rows="10" readonly style="width:100%;font-family:monospace;font-size:12px;"></textarea>
+  <div class="row" style="justify-content:flex-end;"><button value="close">Close</button></div>
+</form></dialog>
+<script src="./progress-data.js"></script>
+<script>
+const hasData = !!window.__AI_WORKFLOW_DATA__;
+const raw = window.__AI_WORKFLOW_DATA__ || { project_slug:'unknown', project_name:'No progress-data.js found', parts:{}, summary:{} };
+const SKEY = 'aiwf:' + (raw.project_slug || 'default') + ':' + encodeURIComponent(location.pathname || '');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DEC_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const num = v => { if (v === '' || v === null || v === undefined || typeof v === 'boolean' || typeof v === 'object') return null; if (typeof v === 'string') { const s = v.trim(); if (!s || !DEC_RE.test(s)) return null; const n = Number(s); return Number.isFinite(n) ? n : null; } const n = Number(v); return Number.isFinite(n) ? n : null; };
+const nonNeg = v => { const n = num(v); return (n != null && n >= 0) ? (n === 0 ? 0 : n) : null; };
+const round2 = v => { if (!Number.isFinite(v) || Math.abs(v) >= 1e14) return v === 0 ? 0 : v; const s = v < 0 ? -1 : 1, r = Math.round((Math.abs(v) + 1e-9) * 100) / 100; return r === 0 ? 0 : s * r; };
+const USD_PER_CREDIT = 0.01;
+const fmtN = v => v == null ? '—' : (Math.round(v) || 0).toLocaleString();
+const fmtDec = v => v == null ? '—' : round2(v).toFixed(2);
+const fmtHr = m => m == null ? '—' : round2(m / 60).toFixed(2) + 'h';
+const fmtUsd = (c, r = 0.01) => c == null ? '—' : '$' + round2(c * r).toFixed(2);
+let storageBlocked = false;
+let store = (() => {
+  let rawStore = null;
+  try { rawStore = localStorage.getItem(SKEY); } catch { storageBlocked = true; return {}; }
+  try { const v = JSON.parse(rawStore || '{}'); return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; } catch { return {}; }
+})();
+const saveStore = () => { try { localStorage.setItem(SKEY, JSON.stringify(store)); storageBlocked = false; return true; } catch { storageBlocked = true; return false; } };
+let editingId = null, toastTimer = null, filterSub = '';
+
+function partKey(p) {
+  return p.qualified_id || (p.subplan ? (p.subplan + ':' + p.part_id) : p.part_id);
+}
+function partRel(p) {
+  return p.subplan ? (p.subplan + '/' + p.part_id) : p.part_id;
+}
+function resolveDep(dep, currentSub) {
+  if (typeof dep !== 'string') return null;
+  const s = dep.trim();
+  if (!s) return null;
+  const idx = s.indexOf(':');
+  if (idx !== -1) {
+    if (s.indexOf(':', idx + 1) !== -1) return null;
+    const dSub = s.slice(0, idx), dPart = s.slice(idx + 1);
+    if (!dPart) return null;
+    return dSub ? (dSub + ':' + dPart) : dPart;
+  }
+  return currentSub ? (currentSub + ':' + s) : s;
+}
+function uiPrefs() {
+  const ui = (store && typeof store.ui === 'object' && !Array.isArray(store.ui)) ? store.ui : {};
+  const r = nonNeg(ui.usdRate);
+  return { sort: ui.sort === 'numeric' ? 'numeric' : 'topo', showUsd: !!ui.showUsd, usdRate: r != null ? r : USD_PER_CREDIT };
+}
+function toggleSort() {
+  const ui = (store && typeof store.ui === 'object' && !Array.isArray(store.ui)) ? store.ui : {};
+  store.ui = { ...ui, sort: uiPrefs().sort === 'topo' ? 'numeric' : 'topo' };
+  saveStore(); render();
+}
+function toggleUsd(on) {
+  const ui = (store && typeof store.ui === 'object' && !Array.isArray(store.ui)) ? store.ui : {};
+  store.ui = { ...ui, showUsd: !!on };
+  saveStore(); render();
+}
+function setUsdRate(val) {
+  const r = nonNeg(val);
+  const ui = (store && typeof store.ui === 'object' && !Array.isArray(store.ui)) ? store.ui : {};
+  store.ui = { ...ui, usdRate: r != null ? r : USD_PER_CREDIT };
+  saveStore(); render();
+}
+function setFilterSub(path) {
+  filterSub = (filterSub === path) ? '' : (path || '');
+  render();
+}
+function resetOverrides() {
+  delete store.parts;
+  saveStore(); render();
+  flash('Local overrides reset');
+}
+function flash(msg) {
+  const el = document.getElementById('toast'); el.textContent = msg;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.textContent = ''; }, 2400);
+}
+function cmpId(a, b) {
+  const sa = String(a.subplan || ''), sb = String(b.subplan || '');
+  if (sa !== sb) return sa.localeCompare(sb, undefined, { numeric: true });
+  return String(a.part_id || '').localeCompare(String(b.part_id || ''), undefined, { numeric: true });
+}
+function sortParts(parts, mode) {
+  const numeric = [...parts].sort(cmpId);
+  if (mode === 'numeric') return numeric;
+  const byId = Object.create(null), inDeg = Object.create(null), adj = Object.create(null);
+  for (const p of numeric) {
+    const q = partKey(p);
+    byId[q] = p; inDeg[q] = 0; adj[q] = [];
+  }
+  for (const p of numeric) {
+    const q = partKey(p), seen = new Set();
+    for (const d of (Array.isArray(p.depends_on) ? p.depends_on : [])) {
+      const td = resolveDep(d, p.subplan || '');
+      if (td && Object.hasOwn(byId, td) && !seen.has(td)) {
+        seen.add(td); adj[td].push(q); inDeg[q]++;
+      }
+    }
+  }
+  const ready = numeric.filter(p => inDeg[partKey(p)] === 0);
+  const out = [], used = new Set();
+  while (ready.length) {
+    ready.sort(cmpId);
+    const cur = ready.shift(), cq = partKey(cur);
+    out.push(cur); used.add(cq);
+    for (const nxt of adj[cq]) {
+      inDeg[nxt]--;
+      if (inDeg[nxt] === 0) ready.push(byId[nxt]);
+    }
+  }
+  for (const p of numeric) if (!used.has(partKey(p))) out.push(p);
+  return out;
+}
+function getParts() {
+  const ov = (store.parts && typeof store.parts === 'object' && !Array.isArray(store.parts)) ? store.parts : {};
+  return Object.entries(raw.parts || {}).filter(([, p]) => p && typeof p === 'object' && !Array.isArray(p)).map(([k, p]) => {
+    const qid = p.qualified_id || k;
+    const o = (Object.hasOwn(ov, qid) && ov[qid] && typeof ov[qid] === 'object' && !Array.isArray(ov[qid])) ? ov[qid] : null;
+    const t = (p.totals && typeof p.totals === 'object' && !Array.isArray(p.totals)) ? { ...p.totals } : {};
+    const oTot = (o && o.totals && typeof o.totals === 'object' && !Array.isArray(o.totals)) ? o.totals : {};
+    for (const [tk, v] of Object.entries(oTot)) t[tk] = v;
+    const tIn = nonNeg(t.tokens_in), tOut = nonNeg(t.tokens_out), tRaw = nonNeg(t.tokens_total);
+    const tok = tRaw != null ? tRaw : ((tIn != null || tOut != null) ? (tIn || 0) + (tOut || 0) : null);
+    const hrs = nonNeg(o ? (o.est_human_hours ?? p.est_human_hours) : p.est_human_hours);
+    const cred = nonNeg(t.ai_credits), aiM = nonNeg(t.ai_minutes), humM = nonNeg(t.human_minutes);
+    return { ...p, qualified_id: qid, subplan: p.subplan || (qid.includes(':') ? qid.split(':')[0] : null), depends_on: Array.isArray(p.depends_on) ? p.depends_on : [], est_human_hours: hrs != null ? round2(hrs) : 0, totals: { ...t, ai_credits: cred != null ? round2(cred) : null, tokens_in: tIn, tokens_out: tOut, tokens_total: tok, ai_minutes: aiM != null ? round2(aiM) : null, human_minutes: humM != null ? round2(humM) : null }, _edited: !!o };
+  }).sort(cmpId);
+}
+function partState(p, byId, activeBySub) {
+  const valid = ['passed','in_progress','awaiting_human','blocked','needs_amendment'];
+  const sub = p.subplan || '';
+  if (p.status !== 'pending') {
+    return { cls: valid.includes(p.status) ? 'b-' + p.status : 'b-waiting', label: String(p.status || 'unknown').replaceAll('_',' '), ready: p.status === 'in_progress' || p.status === 'blocked' || p.status === 'awaiting_human' };
+  }
+  const wait = [...new Set((Array.isArray(p.depends_on) ? p.depends_on : []).map(d => resolveDep(d, sub)).filter(td => (td && Object.hasOwn(byId, td) ? byId[td].status : undefined) !== 'passed'))];
+  if (wait.length) return { cls: 'b-waiting', label: 'waiting: ' + wait.join(', '), ready: false };
+  const activePart = activeBySub[sub] || null;
+  if (activePart && partKey(activePart) !== partKey(p)) return { cls: 'b-waiting', label: 'queued (active: ' + activePart.part_id + ')', ready: false };
+  return { cls: 'b-ready', label: 'ready', ready: true };
+}
+function matchesSub(p, path) {
+  if (!path) return true;
+  const sub = p.subplan || '';
+  return sub === path || sub.startsWith(path + '/');
+}
+function computeNodeMetrics(node, allParts) {
+  const subParts = allParts.filter(p => matchesSub(p, node.path));
+  const children = Array.isArray(node.children) ? node.children.map(ch => computeNodeMetrics(ch, allParts)) : [];
+  const directParts = allParts.filter(p => (p.subplan || '') === node.path);
+  const directHrs = directParts.reduce((s, p) => s + p.est_human_hours, 0);
+  const childrenHrs = children.reduce((s, c) => s + c.totalHrs, 0);
+  const definedHrs = directHrs + childrenHrs;
+  const budget = nonNeg(node.est_budget_hours);
+  const isStaged = !!node.is_staged || node.plan_state === 'staged' || !!node.undecomposed || children.some(c => c.isStaged);
+  const ownUnplanned = ((node.plan_state === 'staged' || !!node.undecomposed) && budget != null && budget > definedHrs) ? round2(budget - definedHrs) : 0;
+  const totalHrs = round2(definedHrs + ownUnplanned);
+  const unplannedHrs = round2(ownUnplanned + children.reduce((s, c) => s + c.unplannedHrs, 0));
+  const passedParts = subParts.filter(p => p.status === 'passed');
+  const passedHrs = round2(passedParts.reduce((s, p) => s + p.est_human_hours, 0));
+  const rawPct = totalHrs > 0 ? (passedHrs / totalHrs * 100) : (subParts.length ? (passedParts.length / subParts.length * 100) : 0);
+  let pct = round2(rawPct);
+  if ((passedParts.length < subParts.length || isStaged) && pct >= 100) pct = 99.99;
+  const undecompCount = (node.undecomposed ? 1 : 0) + children.reduce((s, c) => s + c.undecompCount, 0);
+  return { ...node, children, totalParts: subParts.length, passedCount: passedParts.length, totalHrs, passedHrs, unplannedHrs, pct, isStaged, undecompCount };
+}
+function findSubNode(nodes, path) {
+  for (const n of nodes) {
+    if (n.path === path) return n;
+    const hit = findSubNode(n.children || [], path);
+    if (hit) return hit;
+  }
+  return null;
+}
+function flattenTree(nodes, depth = 0, out = []) {
+  for (const n of nodes) {
+    out.push({ node: n, depth });
+    flattenTree(n.children || [], depth + 1, out);
+  }
+  return out;
+}
+function computeSummary() {
+  const prefs = uiPrefs();
+  const allParts = sortParts(getParts(), prefs.sort), byId = Object.create(null);
+  for (const p of allParts) byId[partKey(p)] = p;
+  const activeBySub = Object.create(null);
+  for (const p of allParts) {
+    const sub = p.subplan || '';
+    if (!activeBySub[sub] && (p.status === 'in_progress' || p.status === 'blocked' || p.status === 'needs_amendment')) {
+      activeBySub[sub] = p;
+    }
+  }
+  const rawSubs = Array.isArray(raw.subplans) ? raw.subplans : [];
+  const rootMeta = {
+    path: '', title: raw.project_name || raw.project_slug || 'Project', domain: raw.domain || null,
+    plan_state: raw.plan_state || (raw.summary && raw.summary.plan_state) || 'complete',
+    est_budget_hours: raw.est_budget_hours ?? null, is_staged: !!(raw.summary && raw.summary.is_staged),
+    undecomposed: false, children: rawSubs
+  };
+  const rootTree = computeNodeMetrics(rootMeta, allParts);
+  const subTree = rootTree.children || [];
+  if (filterSub && !findSubNode(subTree, filterSub)) filterSub = '';
+  const selNode = filterSub ? findSubNode(subTree, filterSub) : rootTree;
+  const parts = filterSub ? allParts.filter(p => matchesSub(p, filterSub)) : allParts;
+  const states = parts.map(p => partState(p, byId, activeBySub));
+  const totalHrs = selNode.totalHrs;
+  const passed = selNode.passedCount ? parts.filter(p => p.status === 'passed') : [];
+  const passedHrs = selNode.passedHrs;
+  const unplannedHrs = selNode.unplannedHrs;
+  const isStaged = selNode.isStaged;
+  const undecompCount = selNode.undecompCount;
+  const pct = selNode.pct;
+  const unfinished = parts.filter(p => p.status !== 'passed');
+  const sumField = (fn, list = parts) => { const vs = list.map(fn).filter(v => v != null); return vs.length ? vs.reduce((a,b)=>a+b,0) : null; };
+  const credRaw = sumField(p => p.totals.ai_credits);
+  const credits = credRaw != null ? round2(credRaw) : null;
+  const creditsParts = parts.filter(p => p.totals.ai_credits != null).length;
+  const tokIn = sumField(p => p.totals.tokens_in), tokOut = sumField(p => p.totals.tokens_out), tokTot = sumField(p => p.totals.tokens_total);
+  const aiMin = sumField(p => p.totals.ai_minutes);
+  const passedWithTime = passed.filter(p => p.totals.human_minutes != null);
+  const passedTimedHrs = round2(passedWithTime.reduce((s, p) => s + p.est_human_hours, 0));
+  const passedHumMin = sumField(p => p.totals.human_minutes, passed);
+  const activeHumMin = sumField(p => p.totals.human_minutes, unfinished);
+  const humMin = (passedHumMin != null || activeHumMin != null) ? (passedHumMin || 0) + (activeHumMin || 0) : null;
+  const passedSteerHrs = passedHumMin != null ? round2(passedHumMin / 60) : null;
+  const activeSteerHrs = activeHumMin != null ? round2(activeHumMin / 60) : null;
+  const totalSteerHrs = humMin != null ? round2(humMin / 60) : null;
+  const rawPassedSteerHrs = passedHumMin != null ? (passedHumMin / 60) : null;
+  const hrsSaved = rawPassedSteerHrs != null ? round2(passedTimedHrs - rawPassedSteerHrs) : null;
+  const speedup = (rawPassedSteerHrs != null && rawPassedSteerHrs > 0) ? round2(passedTimedHrs / rawPassedSteerHrs).toFixed(2) + 'x' : '—';
+  const missingSteerPassed = passed.length - passedWithTime.length;
+  const steerNote = (passedSteerHrs != null && missingSteerPassed > 0) ? ` (timed passed: ${passedTimedHrs.toFixed(2)}h — ${missingSteerPassed} passed missing time)` : '';
+  return { prefs, allParts, parts, byId, activeBySub, subTree, selNode, hasSubplans: subTree.length > 0, totalHrs, passed, passedHrs, unplannedHrs, isStaged, undecompCount, passedTimedHrs, pct, credits, creditsParts, tokIn, tokOut, tokTot, aiMin, passedHumMin, activeHumMin, humMin, passedSteerHrs, activeSteerHrs, totalSteerHrs, hrsSaved, speedup, missingSteerPassed, steerNote, states };
+}
+function render() {
+  const s = computeSummary();
+  document.getElementById('usdToggle').checked = s.prefs.showUsd;
+  document.getElementById('usdRateInput').value = s.prefs.usdRate;
+  document.getElementById('sortBtn').textContent = s.prefs.sort === 'topo' ? 'Order: Dependency' : 'Order: Numeric ID';
+  const banner = document.getElementById('banner'), warns = (raw.summary && Array.isArray(raw.summary.warnings)) ? raw.summary.warnings : [];
+  const rawParts = raw.parts || {};
+  const ovObj = (store.parts && typeof store.parts === 'object' && !Array.isArray(store.parts)) ? store.parts : {};
+  const ovKeys = Object.keys(ovObj).filter(k => Object.hasOwn(rawParts, k) && ovObj[k] && typeof ovObj[k] === 'object' && !Array.isArray(ovObj[k]));
+  const slugHint = raw.project_slug && raw.project_slug !== 'unknown' ? raw.project_slug : '<project-slug>';
+  const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
+  const isWin = /Windows|\bWin(?:32|64)?\b/i.test(plat);
+  const refreshHint = isWin
+    ? `<code>powershell -NoProfile -ExecutionPolicy Bypass -File .ai\\${esc(slugHint)}\\scripts\\refresh_progress.ps1</code>`
+    : `<code>sh .ai/${esc(slugHint)}/scripts/refresh_progress.sh</code>`;
+  if (!hasData || warns.length || ovKeys.length || storageBlocked || s.isStaged) {
+    banner.hidden = false;
+    banner.innerHTML = (!hasData ? `<div><strong>progress-data.js not found.</strong> Run ${refreshHint} from repo root.</div>` : '')
+      + (storageBlocked ? `<div><strong>localStorage blocked:</strong> changes apply in memory only and will not persist across reload in this browser context.</div>` : '')
+      + (s.isStaged ? `<div><strong>Staged Plan (${s.selNode.path || 'root'}):</strong> ${s.unplannedHrs > 0 ? `${s.unplannedHrs.toFixed(2)}h unplanned budget` : 'additional phases pending'}${s.undecompCount ? ` • ${s.undecompCount} undecomposed subplan${s.undecompCount === 1 ? '' : 's'}` : ''} — capped below 100% until all subplans &amp; phases are decomposed and marked complete.</div>` : '')
+      + (ovKeys.length ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;"><span><strong>Local browser overrides active (${ovKeys.length} part${ovKeys.length === 1 ? '' : 's'}):</strong> values marked <code>*</code> override committed <code>progress-data.js</code> in this browser only.</span><button type="button" class="btn-sm" onclick="resetOverrides()">Reset Local Overrides</button></div>` : '')
+      + (warns.length ? `<div><strong>Warnings:</strong> ${warns.map(w => esc(w)).join(' • ')}</div>` : '');
+  } else { banner.hidden = true; }
+
+  const subCard = document.getElementById('subplansCard');
+  if (s.hasSubplans) {
+    subCard.hidden = false;
+    const flatTree = flattenTree(s.subTree);
+    subCard.innerHTML = `<div class="row"><h2 style="margin:0;font-size:16px;">Subplans Tree</h2><button type="button" class="btn-sm ${filterSub === '' ? 'active-pill' : ''}" onclick="setFilterSub('')">All Subplans</button></div>`
+      + `<div class="tree-list">${flatTree.map(({ node, depth }) => {
+        const stCls = node.undecomposed ? 'b-waiting' : (node.isStaged ? 'b-needs_amendment' : (node.pct >= 100 ? 'b-passed' : 'b-in_progress'));
+        const stLbl = node.undecomposed ? 'undecomposed' : (node.isStaged ? 'staged' : (node.pct >= 100 ? 'complete' : 'active'));
+        const domLbl = node.domain ? `<span class="badge b-waiting">${esc(node.domain)}</span>` : '';
+        const resLbl = node.unplannedHrs > 0 ? ` (+${node.unplannedHrs.toFixed(2)}h reserved)` : '';
+        return `<div class="tree-row ${filterSub === node.path ? 'selected' : ''}" style="margin-left:${depth * 20}px;" onclick="setFilterSub('${esc(node.path)}')">
+          <div><strong>${esc(node.path)}</strong> <span class="muted">— ${esc(node.title)}</span> ${domLbl} <span class="badge ${stCls}">${stLbl}</span></div>
+          <div style="display:flex;align-items:center;gap:10px;"><span class="muted">${node.passedCount}/${node.totalParts} parts • ${node.passedHrs.toFixed(2)}h/${node.totalHrs.toFixed(2)}h${resLbl}</span><div class="mini-bar"><div style="width:${node.pct.toFixed(2)}%"></div></div><strong>${node.pct.toFixed(2)}%</strong></div>
+        </div>`;
+      }).join('')}</div>`;
+  } else {
+    subCard.hidden = true;
+    subCard.innerHTML = '';
+  }
+
+  const readyN = s.states.filter(x => x.label === 'ready').length;
+  const inProgN = s.parts.filter(p => p.status === 'in_progress').length;
+  const awaitN = s.parts.filter(p => p.status === 'awaiting_human').length;
+  const blockedN = s.parts.filter(p => p.status === 'blocked' || p.status === 'needs_amendment').length;
+  const pageTitle = (raw.project_name || raw.project_slug || 'AI Workflow') + ' — Progress';
+  document.title = pageTitle;
+  document.getElementById('title').textContent = pageTitle + (filterSub ? ` [${filterSub}]` : '');
+  document.getElementById('meta').textContent = `${s.passed.length}/${s.parts.length} passed${inProgN ? ' • ' + inProgN + ' in progress' : ''}${awaitN ? ' • ' + awaitN + ' awaiting human' : ''} • ${readyN} ready${blockedN ? ' • ' + blockedN + ' blocked/amend' : ''} • ${s.pct.toFixed(2)}% weighted${s.isStaged ? ' (staged)' : ''} • updated ${raw.generated_at || 'never'}`;
+  document.getElementById('pbar').style.width = s.pct.toFixed(2) + '%';
+  const usdSub = (s.prefs.showUsd && s.credits != null) ? ` • ≈ ${fmtUsd(s.credits, s.prefs.usdRate)} USD ($${s.prefs.usdRate}/cr)` : '';
+  const timeSub = `${s.activeHumMin != null ? `passed ${fmtHr(s.passedHumMin)} • unfinished ${fmtHr(s.activeHumMin)} • ` : ''}vs ${s.totalHrs.toFixed(2)}h ${s.unplannedHrs > 0 ? `(incl ${s.unplannedHrs.toFixed(2)}h reserved)` : 'hand'}`;
+  document.getElementById('kpis').innerHTML = [
+    [filterSub ? `Subplan Progress` : 'Overall Progress', s.pct.toFixed(2) + '%', `${s.passed.length} of ${s.parts.length} parts passed${s.isStaged ? ' • staged' : ''}`],
+    ['AI Credits Burned', fmtDec(s.credits), s.credits != null ? `${s.creditsParts} of ${s.parts.length} parts recorded${usdSub}` : 'no credits recorded'],
+    ['Tokens Burned', fmtN(s.tokTot), (s.tokIn != null || s.tokOut != null) ? `in ${fmtN(s.tokIn)} / out ${fmtN(s.tokOut)}` : 'no split recorded'],
+    ['Time (AI / Steering)', `${fmtHr(s.aiMin)} / ${fmtHr(s.humMin)}`, timeSub]
+  ].map(([k,v,sub]) => `<div class="card"><div class="kpi-label">${k}</div><div class="kpi-val">${esc(v)}</div><div class="kpi-sub">${esc(sub)}</div></div>`).join('');
+  document.getElementById('tbody').innerHTML = s.parts.map((p, idx) => {
+    const qid = partKey(p);
+    const w = s.totalHrs > 0 ? round2(p.est_human_hours / s.totalHrs * 100) : (s.parts.length ? round2(100 / s.parts.length) : 0);
+    const st = s.states[idx];
+    const sub = p.subplan || '';
+    const activePart = s.activeBySub[sub] || null;
+    let act = '';
+    if (p.status === 'needs_amendment') act = `<button type="button" class="btn-sm" disabled title="Run Mode 1 Plan Amendment with UPSTREAM_FIX-*.md">Needs Mode 1</button> `;
+    else if (p.status === 'awaiting_human') act = `<button type="button" class="btn-sm" data-action="copy-resume" data-id="${esc(qid)}">Copy Resume</button> `;
+    else if (st.ready && activePart && partKey(activePart) !== qid) act = `<button type="button" class="btn-sm" disabled title="${esc('Sequential execution: finish ' + activePart.part_id + ' (' + activePart.status + ') first')}">Copy Prompt</button> `;
+    else if (st.ready) act = `<button type="button" class="btn-sm" data-action="copy" data-id="${esc(qid)}">Copy Prompt</button> `;
+    else if (p.status === 'pending') act = `<button type="button" class="btn-sm" disabled title="${esc(st.label)}">Copy Prompt</button> `;
+    const credCell = `${fmtDec(p.totals.ai_credits)}${(s.prefs.showUsd && p.totals.ai_credits != null) ? `<div class="muted">≈ ${fmtUsd(p.totals.ai_credits, s.prefs.usdRate)}</div>` : ''}`;
+    const subTag = p.subplan ? `<span class="muted">[${esc(p.subplan)}] </span>` : '';
+    return `<tr>
+      <td>${subTag}<strong>${esc(p.part_id)}</strong>${p._edited ? ' *' : ''}<div class="muted">${esc(p.title)}</div></td>
+      <td>${w.toFixed(2)}%<div class="muted">${p.est_human_hours.toFixed(2)}h est</div></td>
+      <td><span class="badge ${esc(st.cls)}">${esc(st.label)}</span></td>
+      <td>${esc(p.tier)} / ${esc(p.effort)}</td>
+      <td>${credCell}</td>
+      <td>${fmtN(p.totals.tokens_total)}</td>
+      <td>${fmtHr(p.totals.ai_minutes)} / ${fmtHr(p.totals.human_minutes)}</td>
+      <td style="white-space:nowrap;">${act}<button type="button" class="btn-sm" data-action="edit" data-id="${esc(qid)}">Edit</button></td>
+    </tr>`;
+  }).join('');
+  const doneAll = s.parts.length > 0 && s.passed.length === s.parts.length && !s.isStaged;
+  const steerCompareSub = `AI runtime: ${fmtHr(s.aiMin)}${s.activeSteerHrs != null ? ` • Unfinished: ${s.activeSteerHrs.toFixed(2)}h (Total ${s.totalSteerHrs.toFixed(2)}h)` : ''}`;
+  document.getElementById('compare').innerHTML = `
+    <div class="row"><h2 style="margin:0;font-size:16px;">${doneAll ? 'Final Effort &amp; Time Comparison (100.00% Complete)' : 'Effort &amp; Time Comparison (Live)'}</h2><span class="badge ${doneAll ? 'b-passed' : (s.isStaged ? 'b-needs_amendment' : 'b-in_progress')}">${doneAll ? 'Complete' : (s.isStaged ? 'Staged' : 'In Progress')}</span></div>
+    <div class="grid" style="margin-top:12px;">
+      <div><div class="kpi-label">AI Credits Burned</div><div class="kpi-val">${fmtDec(s.credits)}</div><div class="kpi-sub">${s.credits != null ? `${s.creditsParts} of ${s.parts.length} parts recorded${usdSub}` : 'no credits recorded'}</div></div>
+      <div><div class="kpi-label">Tokens Burned</div><div class="kpi-val">${fmtN(s.tokTot)}</div><div class="kpi-sub">${(s.tokIn != null || s.tokOut != null) ? `in ${fmtN(s.tokIn)} / out ${fmtN(s.tokOut)}` : 'no split recorded'}</div></div>
+      <div><div class="kpi-label">AI-Steering Human Time (Passed)</div><div class="kpi-val">${s.passedSteerHrs == null ? '—' : s.passedSteerHrs.toFixed(2) + 'h'}</div><div class="kpi-sub">${esc(steerCompareSub)}</div></div>
+      <div><div class="kpi-label">Hand Est vs. Saved (Passed)</div><div class="kpi-val">${s.hrsSaved == null ? '—' : s.hrsSaved.toFixed(2) + 'h saved'}</div><div class="kpi-sub">${s.passedHrs.toFixed(2)}h / ${s.totalHrs.toFixed(2)}h hand • Speedup: ${s.speedup}${esc(s.steerNote)}</div></div>
+    </div>`;
+}
+function fallbackCopy(txt) {
+  const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+  const ta = document.createElement('textarea'); ta.value = txt; ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+  host.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch {}
+  ta.remove();
+  if (ok) { flash('Copied to clipboard'); return; }
+  const area = document.getElementById('copyArea'); area.value = txt;
+  document.getElementById('copyDlg').showModal(); area.select();
+}
+function copyText(txt) {
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(txt).then(() => flash('Copied to clipboard')).catch(() => fallbackCopy(txt));
+  } else { fallbackCopy(txt); }
+}
+function copyPrompt(qid, isResume = false) {
+  const p = getParts().find(x => partKey(x) === qid); if (!p) return;
+  const rel = partRel(p), pid = p.part_id;
+  if (isResume) {
+    copyText(`Resume .ai/${raw.project_slug}/${rel}/${pid}.md (status: awaiting_human) using ONLY files inside ${pid}/, handed-in handover/asset files, and paths explicitly listed in ${pid}.md. Verify the Human / Bench Gate outcome with me before marking passed.`);
+  } else {
+    copyText(`Execute .ai/${raw.project_slug}/${rel}/${pid}.md using ONLY files inside ${pid}/, handed-in handover/asset files, and paths explicitly listed in ${pid}.md. Do not read plan.md, project.json, other part folders, or search elsewhere. Propose the whole Part for approval first.`);
+  }
+}
+document.getElementById('tbody').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  if (btn.dataset.action === 'copy') copyPrompt(btn.dataset.id, false);
+  else if (btn.dataset.action === 'copy-resume') copyPrompt(btn.dataset.id, true);
+  else if (btn.dataset.action === 'edit') openEdit(btn.dataset.id);
+});
+function openEdit(qid) {
+  editingId = qid; const p = getParts().find(x => partKey(x) === qid); if (!p) return;
+  const rawParts = (raw.parts && typeof raw.parts === 'object' && !Array.isArray(raw.parts)) ? raw.parts : {};
+  const base = Object.hasOwn(rawParts, qid) && rawParts[qid] && typeof rawParts[qid] === 'object' ? rawParts[qid] : {};
+  const bt = (base.totals && typeof base.totals === 'object' && !Array.isArray(base.totals)) ? base.totals : {};
+  const ovObj = (store.parts && typeof store.parts === 'object' && !Array.isArray(store.parts)) ? store.parts : {};
+  const ovPart = (Object.hasOwn(ovObj, qid) && ovObj[qid] && typeof ovObj[qid] === 'object' && !Array.isArray(ovObj[qid])) ? ovObj[qid] : {};
+  const ovT = (ovPart.totals && typeof ovPart.totals === 'object' && !Array.isArray(ovPart.totals)) ? ovPart.totals : {};
+  const explicitTot = Object.hasOwn(ovT, 'tokens_total') ? nonNeg(ovT.tokens_total) : nonNeg(bt.tokens_total);
+  const autoSum = (p.totals.tokens_in != null || p.totals.tokens_out != null) ? (p.totals.tokens_in || 0) + (p.totals.tokens_out || 0) : null;
+  document.getElementById('dlgTitle').textContent = `Edit Metrics — ${qid}`;
+  const atts = Array.isArray(base.attempts) ? base.attempts : [];
+  const attHtml = atts.length ? atts.map(a => {
+    if (!a || typeof a !== 'object' || Array.isArray(a)) return '<div>(invalid attempt entry)</div>';
+    const aIn = nonNeg(a.tokens_in), aOut = nonNeg(a.tokens_out), aTot = nonNeg(a.tokens_total) ?? ((aIn != null || aOut != null) ? (aIn || 0) + (aOut || 0) : null);
+    return `<div>#${esc(a.attempt)} <strong>${esc(a.outcome)}</strong> (${esc(a.timestamp || '')}): ${fmtDec(nonNeg(a.ai_credits))} cr, ${fmtN(aTot)} tok, ${fmtHr(nonNeg(a.ai_minutes))} AI / ${fmtHr(nonNeg(a.human_minutes))} hum${a.note ? ' — ' + esc(a.note) : ''}</div>`;
+  }).join('') : '<div>No attempts logged yet.</div>';
+  const hids = Array.isArray(base.handover_ids) ? base.handover_ids : [];
+  document.getElementById('dlgState').innerHTML = `<div><strong>Branch:</strong> ${esc(base.branch || '—')} • <strong>Verified:</strong> <code>${esc(base.verified_cmd || '—')}</code> • <strong>Handovers:</strong> ${esc(hids.join(', ') || '—')}</div><div style="margin-top:4px;">${attHtml}</div>`;
+  const fields = [
+    ['est_human_hours','Assumed Hand Hours',p.est_human_hours,''],
+    ['ai_credits','AI Credits',p.totals.ai_credits,''],
+    ['tokens_in','Tokens In',p.totals.tokens_in,''],
+    ['tokens_out','Tokens Out',p.totals.tokens_out,''],
+    ['tokens_total','Tokens Total',explicitTot, autoSum != null ? `auto: ${autoSum}` : ''],
+    ['ai_minutes','AI Time (min)',p.totals.ai_minutes,''],
+    ['human_minutes','Human Steering (min)',p.totals.human_minutes,'']
+  ];
+  document.getElementById('dlgFields').innerHTML = fields.map(([k,lbl,val,ph]) => `<label>${esc(lbl)}<input id="f_${k}" type="number" min="${k === 'est_human_hours' ? '0.01' : '0'}" step="any" value="${esc(val ?? '')}" placeholder="${esc(ph)}" /></label>`).join('');
+  const errEl = document.getElementById('dlgErr'); errEl.hidden = true; errEl.textContent = '';
+  const fIn = document.getElementById('f_tokens_in'), fOut = document.getElementById('f_tokens_out'), fTot = document.getElementById('f_tokens_total');
+  let autoFill = explicitTot != null && explicitTot === autoSum;
+  const onSplit = () => {
+    const a = nonNeg(fIn.value), b = nonNeg(fOut.value), s = (a != null || b != null) ? (a || 0) + (b || 0) : null;
+    fTot.placeholder = s != null ? `auto: ${s}` : '';
+    if (autoFill) fTot.value = s ?? '';
+  };
+  fIn.addEventListener('input', onSplit); fOut.addEventListener('input', onSplit);
+  fTot.addEventListener('input', () => { autoFill = false; });
+  const multiWarn = atts.length > 1 ? ' Note: multi-attempt Part — re-running Part later recomputes totals from attempts.' : '';
+  document.getElementById('dlgNote').textContent = `"Save Locally" stores in this browser only. To commit to Git, copy/download into .ai/${raw.project_slug}/${partRel(p)}/status.json and re-run refresh_progress.${multiWarn}`;
+  document.getElementById('dlg').showModal();
+}
+function readDlg() {
+  const v = k => nonNeg(document.getElementById('f_' + k).value);
+  const c = v('ai_credits'), hrs = v('est_human_hours');
+  const tIn = v('tokens_in'), tOut = v('tokens_out'), rawTot = v('tokens_total');
+  const tTot = rawTot ?? ((tIn != null || tOut != null) ? (tIn || 0) + (tOut || 0) : null);
+  const aiM = v('ai_minutes'), humM = v('human_minutes');
+  return { est_human_hours: hrs != null ? round2(hrs) : null, raw_tokens_total: rawTot, totals: { ai_credits: c != null ? round2(c) : null, tokens_in:tIn, tokens_out:tOut, tokens_total:tTot, ai_minutes: aiM != null ? round2(aiM) : null, human_minutes: humM != null ? round2(humM) : null } };
+}
+function validateDlg(d) {
+  const errEl = document.getElementById('dlgErr'), hrsRaw = document.getElementById('f_est_human_hours').value.trim();
+  const fail = msg => { errEl.textContent = msg; errEl.hidden = false; return false; };
+  const checks = [
+    ['est_human_hours','Assumed Hand Hours'],
+    ['ai_credits','AI Credits'],
+    ['tokens_in','Tokens In'],
+    ['tokens_out','Tokens Out'],
+    ['tokens_total','Tokens Total'],
+    ['ai_minutes','AI Time (min)'],
+    ['human_minutes','Human Steering (min)']
+  ];
+  for (const [k, lbl] of checks) {
+    const el = document.getElementById('f_' + k);
+    if ((el.validity && el.validity.badInput) || (el.value.trim() !== '' && nonNeg(el.value) == null)) {
+      return fail(`${lbl} must be a valid non-negative number.`);
+    }
+  }
+  if (hrsRaw !== '' && (d.est_human_hours == null || d.est_human_hours <= 0)) return fail('Assumed Hand Hours must be >= 0.01.');
+  const t = d.totals, split = (t.tokens_in || 0) + (t.tokens_out || 0);
+  if (d.raw_tokens_total != null && (t.tokens_in != null || t.tokens_out != null) && d.raw_tokens_total < split - 1e-9) {
+    return fail(`Tokens Total (${d.raw_tokens_total}) cannot be less than Tokens In + Out (${split}).`);
+  }
+  errEl.hidden = true; errEl.textContent = '';
+  return true;
+}
+function saveOverride() {
+  const rawParts = (raw.parts && typeof raw.parts === 'object' && !Array.isArray(raw.parts)) ? raw.parts : {};
+  const base = (Object.hasOwn(rawParts, editingId) && rawParts[editingId] && typeof rawParts[editingId] === 'object') ? rawParts[editingId] : {};
+  const bt = (base.totals && typeof base.totals === 'object' && !Array.isArray(base.totals)) ? base.totals : {};
+  const d = readDlg();
+  if (!validateDlg(d)) return;
+  const o = { totals: {} };
+  const baseHrs = nonNeg(base.est_human_hours);
+  if (d.est_human_hours != null && d.est_human_hours !== (baseHrs != null ? round2(baseHrs) : 0)) o.est_human_hours = d.est_human_hours;
+  for (const k of ['ai_credits','tokens_in','tokens_out','ai_minutes','human_minutes']) {
+    const bv = nonNeg(bt[k]);
+    const cmp = (bv != null && (k === 'ai_credits' || k === 'ai_minutes' || k === 'human_minutes')) ? round2(bv) : bv;
+    if (d.totals[k] !== cmp) o.totals[k] = d.totals[k];
+  }
+  if (d.raw_tokens_total !== nonNeg(bt.tokens_total)) o.totals.tokens_total = d.raw_tokens_total;
+  if (!store.parts || typeof store.parts !== 'object' || Array.isArray(store.parts)) store.parts = {};
+  if (o.est_human_hours != null || Object.keys(o.totals).length) store.parts[editingId] = o;
+  else delete store.parts[editingId];
+  saveStore(); render(); document.getElementById('dlg').close();
+}
+function clearPartOverride() { if (store.parts && typeof store.parts === 'object' && !Array.isArray(store.parts)) delete store.parts[editingId]; saveStore(); render(); document.getElementById('dlg').close(); }
+function buildPartJson() {
+  const d = readDlg(); if (!validateDlg(d)) return null;
+  const rawParts = (raw.parts && typeof raw.parts === 'object' && !Array.isArray(raw.parts)) ? raw.parts : {};
+  const rawPart = (Object.hasOwn(rawParts, editingId) && rawParts[editingId] && typeof rawParts[editingId] === 'object') ? rawParts[editingId] : {};
+  const base = JSON.parse(JSON.stringify(rawPart));
+  delete base.subplan; delete base.qualified_id; delete base._edited;
+  if (d.est_human_hours != null) base.est_human_hours = d.est_human_hours;
+  base.totals = d.totals;
+  if (Array.isArray(base.attempts) && base.attempts.length === 1 && base.attempts[0] && typeof base.attempts[0] === 'object' && !Array.isArray(base.attempts[0])) Object.assign(base.attempts[0], d.totals);
+  base.updated_at = new Date().toISOString().slice(0,19) + 'Z';
+  return JSON.stringify(base, null, 2) + '\n';
+}
+function copyPartJson() { const txt = buildPartJson(); if (txt) copyText(txt); }
+function downloadPartJson() {
+  const txt = buildPartJson(); if (!txt) return;
+  const p = getParts().find(x => partKey(x) === editingId);
+  const rel = p ? partRel(p) : editingId;
+  const url = URL.createObjectURL(new Blob([txt], {type:'application/json'}));
+  const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+  const a = document.createElement('a'); a.href = url; a.download = 'status.json';
+  host.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  flash(`Downloaded status.json — move to .ai/${raw.project_slug}/${rel}/status.json`);
+}
+function copyMarkdownReport() {
+  const s = computeSummary(), aiHrs = fmtHr(s.aiMin);
+  const passedSteerStr = s.passedSteerHrs != null ? s.passedSteerHrs.toFixed(2) + 'h' : '—';
+  const totalSteerStr = s.totalSteerHrs != null ? s.totalSteerHrs.toFixed(2) + 'h' : '—';
+  const unfinishedStr = s.activeSteerHrs != null ? ` (unfinished: ${s.activeSteerHrs.toFixed(2)}h)` : '';
+  const hrsSaved = s.hrsSaved != null ? s.hrsSaved.toFixed(2) + 'h' : '—';
+  const usdNote = (s.prefs.showUsd && s.credits != null) ? ` (≈ ${fmtUsd(s.credits, s.prefs.usdRate)} @ $${s.prefs.usdRate}/cr)` : '';
+  const mdEsc = x => String(x ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+  const rows = s.parts.map((p, idx) => {
+    const w = s.totalHrs > 0 ? round2(p.est_human_hours / s.totalHrs * 100) : (s.parts.length ? round2(100 / s.parts.length) : 0);
+    return `| ${mdEsc(partKey(p))} | ${mdEsc(p.title)} | ${w.toFixed(2)}% | ${mdEsc(s.states[idx].label)} | ${p.est_human_hours.toFixed(2)}h | ${fmtDec(p.totals.ai_credits)} | ${fmtN(p.totals.tokens_total)} | ${fmtHr(p.totals.ai_minutes)} / ${fmtHr(p.totals.human_minutes)} |`;
+  }).join('\n');
+  const projTitle = String(raw.project_name || raw.project_slug || '').replace(/\r?\n/g, ' ');
+  copyText(`# ${projTitle}${filterSub ? ` (${filterSub})` : ''} — AI vs. Hand Creation Summary\n\n- Progress: ${s.passed.length}/${s.parts.length} parts (${s.pct.toFixed(2)}%${s.isStaged ? ' — staged' : ''})\n- AI Credits: ${fmtDec(s.credits)}${usdNote} | AI Tokens: ${fmtN(s.tokTot)} | AI Session Runtime: ${aiHrs} | Steering Time (Passed / Total): ${passedSteerStr} / ${totalSteerStr}${unfinishedStr}\n- Assumed Hand Creation: ${s.totalHrs.toFixed(2)}h${s.unplannedHrs > 0 ? ` (incl ${s.unplannedHrs.toFixed(2)}h reserved)` : ''} | Passed Hand Scope: ${s.passedHrs.toFixed(2)}h | Time Saved (Timed Passed): ${hrsSaved} | Speedup: ${s.speedup}${s.steerNote}\n\n| Part | Title | Weight | Status | Hand Est | AI Credits | Tokens | AI / Steering Time |\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n${rows}`);
+}
+render();
+</script>
+</body>
+</html>
