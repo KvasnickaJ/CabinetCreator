@@ -4,7 +4,13 @@ import {
   DEFAULT_HARDWARE_PROFILES,
   resolveProfileHardwareItems,
 } from '../data/hardwareProfiles';
-import type { HardwareItem, HardwareProfile, SharedDividerPinMode } from '../types/cabinet';
+import { listHingeOptions } from '../engine';
+import type {
+  DrawerSystemKind,
+  HardwareItem,
+  HardwareProfile,
+  SharedDividerPinMode,
+} from '../types/cabinet';
 
 interface HardwareSettingsModalProps {
   isOpen: boolean;
@@ -46,6 +52,10 @@ export function HardwareSettingsModal({
       h.code === DEFAULT_HARDWARE_CODES.shelfPin ||
       h.code === DEFAULT_HARDWARE_CODES.shelfPinLocking ||
       h.name.toLowerCase().includes('podpěrka police'),
+  );
+  const hingeOptions = listHingeOptions(hardwareCatalog);
+  const plateOptions = hardwareCatalog.filter(
+    (h) => h.category === 'Panty' && h.name.toLowerCase().includes('podložka'),
   );
 
   const handleResetPreset = () => {
@@ -333,6 +343,210 @@ export function HardwareSettingsModal({
                 />
               </label>
             </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <h3 className="font-semibold text-slate-900">Panty, podložky a výsuvy zásuvek</h3>
+            <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-slate-600" htmlFor="hw-hinge-overlay">
+                  Pant naložený ({resolved.hingeOverlay?.priceExclVat ?? '—'} Kč)
+                </label>
+                <select
+                  id="hw-hinge-overlay"
+                  value={draft.hingeOverlayCode}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, hingeOverlayCode: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                >
+                  {hingeOptions.map((h) => (
+                    <option key={h.code} value={h.code}>
+                      {h.code} — {h.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-600" htmlFor="hw-hinge-half-overlay">
+                  Pant polonaložený ({resolved.hingeHalfOverlay?.priceExclVat ?? '—'} Kč)
+                </label>
+                <select
+                  id="hw-hinge-half-overlay"
+                  value={draft.hingeHalfOverlayCode}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, hingeHalfOverlayCode: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                >
+                  {hingeOptions.map((h) => (
+                    <option key={h.code} value={h.code}>
+                      {h.code} — {h.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-600" htmlFor="hw-hinge-inset">
+                  Pant vložený ({resolved.hingeInset?.priceExclVat ?? '—'} Kč)
+                </label>
+                <select
+                  id="hw-hinge-inset"
+                  value={draft.hingeInsetCode}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, hingeInsetCode: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                >
+                  {hingeOptions.map((h) => (
+                    <option key={h.code} value={h.code}>
+                      {h.code} — {h.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-600" htmlFor="hw-default-drawer-system">
+                  Výchozí systém zásuvek
+                </label>
+                <select
+                  id="hw-default-drawer-system"
+                  value={draft.defaultDrawerSystem}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      defaultDrawerSystem: e.target.value as DrawerSystemKind,
+                    }))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                >
+                  <option value="strongbox">StrongBox (16 mm DTDL)</option>
+                  <option value="strongroll">Výsuv kolečkový Strong</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-600" htmlFor="hw-hinge-plate-h0">
+                  Podložka pantu H0 ({resolved.hingePlateH0?.priceExclVat ?? '—'} Kč)
+                </label>
+                <select
+                  id="hw-hinge-plate-h0"
+                  value={draft.hingePlateH0Code}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, hingePlateH0Code: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                >
+                  {plateOptions.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.code} — {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-600" htmlFor="hw-hinge-plate-h2">
+                  Podložka pantu H2 ({resolved.hingePlateH2?.priceExclVat ?? '—'} Kč)
+                </label>
+                <select
+                  id="hw-hinge-plate-h2"
+                  value={draft.hingePlateH2Code}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, hingePlateH2Code: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5"
+                >
+                  {plateOptions.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.code} — {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-2.5 grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <label className="block" htmlFor="hw-hinge-cup-dia">
+                <span className="text-slate-600">Miska Ø (mm)</span>
+                <input
+                  id="hw-hinge-cup-dia"
+                  type="number"
+                  min="20"
+                  step="0.5"
+                  value={draft.hingeCupDiameterMm}
+                  onChange={(e) => updateNum('hingeCupDiameterMm', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
+                />
+              </label>
+
+              <label className="block" htmlFor="hw-hinge-cup-depth">
+                <span className="text-slate-600">Hloubka misky</span>
+                <input
+                  id="hw-hinge-cup-depth"
+                  type="number"
+                  min="5"
+                  step="0.5"
+                  value={draft.hingeCupDepthMm}
+                  onChange={(e) => updateNum('hingeCupDepthMm', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
+                />
+              </label>
+
+              <label className="block" htmlFor="hw-hinge-cup-edge">
+                <span className="text-slate-600">Osa misky (mm)</span>
+                <input
+                  id="hw-hinge-cup-edge"
+                  type="number"
+                  min="15"
+                  step="0.5"
+                  value={draft.hingeCupEdgeDistanceMm}
+                  onChange={(e) => updateNum('hingeCupEdgeDistanceMm', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
+                />
+              </label>
+
+              <label className="block" htmlFor="hw-hinge-plate-setback">
+                <span className="text-slate-600">Podložka od hrany</span>
+                <input
+                  id="hw-hinge-plate-setback"
+                  type="number"
+                  min="20"
+                  step="1"
+                  value={draft.hingePlateSetbackMm}
+                  onChange={(e) => updateNum('hingePlateSetbackMm', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
+                />
+              </label>
+
+              <label className="block" htmlFor="hw-hinge-edge-offset">
+                <span className="text-slate-600">Krajní pant (mm)</span>
+                <input
+                  id="hw-hinge-edge-offset"
+                  type="number"
+                  min="40"
+                  step="5"
+                  value={draft.hingeEdgeOffsetMm}
+                  onChange={(e) => updateNum('hingeEdgeOffsetMm', e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
+                />
+              </label>
+            </div>
+
+            <label className="mt-2.5 flex items-center gap-1.5 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={draft.includeHingeCaps}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, includeHingeCaps: e.target.checked }))
+                }
+                className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-700"
+              />
+              Výchozí přidání krytek pantů ({draft.hingeCupCapCode} + {draft.hingeArmCapCode})
+            </label>
           </div>
         </div>
 

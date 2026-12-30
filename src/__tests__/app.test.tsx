@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import {
   addShelfToZone,
+  createDefaultFourSideOverlay,
+  createDefaultZoneDoorConfig,
+  createDefaultZoneDrawersConfig,
   createEmptyInteriorZone,
+  setZoneFront,
   splitZoneNode,
   updateDividerJointOverride,
   updateZoneSystem32,
@@ -763,5 +767,305 @@ describe('Cabinet Configurator App UI', () => {
     expect(reimported.project.cabinets[0].panelKeyGrainOverrides).toEqual({
       'pricka-1': 'vodorovne',
     });
+  });
+
+  it('configures 4-side doors and StrongBox/StrongRoll drawers, front/drawer materials, Skrýt dvířka a čela toggle, CNC SVG, order/BOM tabs', () => {
+    render(<App />);
+
+    // Split cabinet vertically into Z1 and Z2, then jump from Interior tab via compact "Upravit čelo"
+    const inspectorTabs = screen.getByRole('tablist', { name: 'Sekce parametrů skříňky' });
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: /Vnitřní členění/i }));
+    const interiorSection = screen.getByLabelText('Vnitřní členění skříňky');
+    fireEvent.click(within(interiorSection).getByRole('button', { name: 'Přidat příčku' }));
+    fireEvent.click(within(interiorSection).getByRole('button', { name: /Z1 ·/ }));
+    fireEvent.click(within(interiorSection).getByRole('button', { name: 'Upravit čelo' }));
+
+    const frontsSection = screen.getByLabelText('Dvířka a zásuvky po zónách');
+    expect(frontsSection).toBeInTheDocument();
+
+    // Configure 4-side door in Z1 (defaults to 3 mm gap and polonaložená on shared divider right edge)
+    fireEvent.click(within(frontsSection).getByRole('button', { name: 'Dvířka' }));
+    expect(
+      (within(frontsSection).getByLabelText('Spára / mezera (mm)') as HTMLInputElement).value,
+    ).toBe('3');
+    expect(
+      (within(frontsSection).getByLabelText('Pravá hrana') as HTMLSelectElement).value,
+    ).toBe('polonaložená');
+    expect(
+      (within(frontsSection).getByLabelText('Levá hrana') as HTMLSelectElement).value,
+    ).toBe('naložená');
+    fireEvent.click(within(frontsSection).getByRole('button', { name: '2 dvířka (dvoukřídlá)' }));
+    expect(within(frontsSection).getByRole('button', { name: 'dvirka-1-leva' })).toBeInTheDocument();
+    expect(
+      within(frontsSection).getByRole('button', { name: 'dvirka-1-prava' }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(frontsSection).getByRole('button', { name: '1 dvířka (jednokřídlá)' }),
+    );
+    fireEvent.change(within(frontsSection).getByLabelText('Otevírání dvířek'), {
+      target: { value: 'levá' },
+    });
+    fireEvent.change(within(frontsSection).getByLabelText('Horní hrana'), {
+      target: { value: 'polonaložená' },
+    });
+    fireEvent.change(within(frontsSection).getByLabelText('Úchytka dvířek'), {
+      target: { value: 'M0901623' },
+    });
+
+    // Interior tab shows compact badge for attached door on Z1
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: /Vnitřní členění/i }));
+    expect(
+      within(screen.getByLabelText('Vnitřní členění skříňky')).getAllByText(/Dvířka \(levá\)/)
+        .length,
+    ).toBeGreaterThanOrEqual(1);
+
+    // Return to Fronts tab and configure StrongBox drawers in Z2 (auto-polonaložená on shared left divider, 3 mm gap)
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: /Dvířka a zásuvky/i }));
+    const frontsAgain = screen.getByLabelText('Dvířka a zásuvky po zónách');
+    fireEvent.click(within(frontsAgain).getByRole('button', { name: /Z2 ·/ }));
+    fireEvent.click(within(frontsAgain).getByRole('button', { name: 'Zásuvky' }));
+    expect(
+      (within(frontsAgain).getByLabelText('Spára mezi čely (mm)') as HTMLInputElement).value,
+    ).toBe('3');
+    expect(
+      (within(frontsAgain).getByLabelText('Levá hrana') as HTMLSelectElement).value,
+    ).toBe('polonaložená');
+
+    expect(
+      within(frontsAgain).getByDisplayValue(/StrongBox \(kovová bočnice/i),
+    ).toBeInTheDocument();
+    expect(within(frontsAgain).getAllByText(/Výsuv: M0900833 · NL 500 mm/i).length).toBeGreaterThan(
+      0,
+    );
+
+    // Switch drawer system to StrongRoll (140 -> closest 150 = M0900519) and back to StrongBox
+    fireEvent.change(within(frontsAgain).getByLabelText('Systém výsuvů zásuvek'), {
+      target: { value: 'strongroll' },
+    });
+    expect(within(frontsAgain).getAllByText(/Výsuv: M0900519 · NL 500 mm/i).length).toBeGreaterThan(
+      0,
+    );
+    fireEvent.change(within(frontsAgain).getByLabelText('Systém výsuvů zásuvek'), {
+      target: { value: 'strongbox' },
+    });
+
+    // Set drawer handle M0900613
+    fireEvent.change(within(frontsAgain).getByLabelText('Úchytka čel zásuvek'), {
+      target: { value: 'M0900613' },
+    });
+
+    // Verify 3D view renders doors, drawer fronts, drawer rails, and handles
+    const threeDSvg = screen.getByRole('img', { name: /3D pohled na skříňku/i });
+    expect(
+      threeDSvg.querySelectorAll('[data-hardware-kind="handle"][data-handle-code="M0901623"]').length,
+    ).toBe(1);
+    expect(
+      threeDSvg.querySelectorAll('[data-hardware-kind="handle"][data-handle-code="M0900613"]').length,
+    ).toBe(3);
+
+    // Click Dvířka panel in 3D view -> activates contextual Vybraný dílec card
+    const doorGroup = Array.from(threeDSvg.querySelectorAll('g.cursor-pointer')).find((g) =>
+      g.querySelector('title')?.textContent?.includes('· Dvířka:'),
+    );
+    expect(doorGroup).toBeDefined();
+    if (doorGroup) {
+      fireEvent.click(doorGroup);
+      const selectedDoorCard = screen.getByLabelText(/Parametry vybraného dílce Dvířka/i);
+      expect(selectedDoorCard).toBeInTheDocument();
+      expect(within(selectedDoorCard).getByLabelText('Otevírání')).toBeInTheDocument();
+      expect(within(selectedDoorCard).getByLabelText('Úchytka dvířek')).toBeInTheDocument();
+      fireEvent.click(within(selectedDoorCard).getByRole('button', { name: 'Zrušit výběr' }));
+    }
+
+    // Toggle Skrýt dvířka a čela -> hides door & drawer fronts/handles while exposing drawer boxes/rails
+    const hideFrontsBtn = screen.getByRole('button', { name: 'Skrýt dvířka a čela' });
+    expect(hideFrontsBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(hideFrontsBtn);
+    expect(hideFrontsBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(threeDSvg.querySelectorAll('[data-hardware-kind="handle"]').length).toBe(0);
+    const drawerBottomGroup = Array.from(threeDSvg.querySelectorAll('g.cursor-pointer')).find((g) =>
+      g.querySelector('title')?.textContent?.includes('Dno zásuvky'),
+    );
+    expect(drawerBottomGroup).toBeDefined();
+
+    // Switch to 2D oba pohledy while fronts hidden -> rails visible, then unhide -> handles & swing visible
+    fireEvent.click(screen.getByRole('button', { name: '2D oba pohledy' }));
+    const techSvg = screen.getByRole('img', { name: /Technický výkres 2D/i });
+    expect(techSvg.querySelectorAll('[data-hardware-kind="drawer-slide"]').length).toBeGreaterThan(
+      0,
+    );
+    expect(techSvg.querySelectorAll('[data-hardware-kind="handle"]').length).toBe(0);
+
+    fireEvent.click(hideFrontsBtn);
+    expect(techSvg.querySelectorAll('[data-hardware-kind="handle"]').length).toBeGreaterThan(0);
+    expect(techSvg.querySelectorAll('[data-hardware-kind="hinge-swing"]').length).toBe(1);
+
+    // Change Materiál dvířek a čel and Materiál zásuvek (16 mm) from Skříňka tab
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: 'Skříňka' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Změnit materiál dvířek a čel' }));
+    const frontMatDialog = screen.getByRole('dialog', { name: 'Výběr materiálu dvířek a čel' });
+    fireEvent.change(within(frontMatDialog).getByLabelText('Hledat materiál'), {
+      target: { value: 'H1145' },
+    });
+    fireEvent.change(within(frontMatDialog).getByLabelText('Filtr tloušťky'), {
+      target: { value: '18' },
+    });
+    fireEvent.click(within(frontMatDialog).getByRole('button', { name: 'Vybrat' }));
+    expect(screen.getAllByText(/H1145 ST10 Dub Bardolino/i).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Změnit materiál zásuvek' }));
+    const drawerMatDialog = screen.getByRole('dialog', {
+      name: 'Výběr materiálu zásuvek (16 mm)',
+    });
+    expect(
+      (within(drawerMatDialog).getByLabelText('Filtr tloušťky') as HTMLSelectElement).value,
+    ).toBe('16');
+    fireEvent.change(within(drawerMatDialog).getByLabelText('Hledat materiál'), {
+      target: { value: 'U708' },
+    });
+    fireEvent.click(within(drawerMatDialog).getByRole('button', { name: 'Vybrat' }));
+    expect(screen.getAllByText(/DTDL 16 Egger U708 ST9 Světle šedá/i).length).toBeGreaterThan(0);
+
+    // Switch to CNC výkres dílce -> verify Dvířka has Ø 35 cup + Ø 5 handle holes
+    fireEvent.click(screen.getByRole('button', { name: 'CNC výkres dílce' }));
+    const cncSelect = screen.getByLabelText('Dílec:') as HTMLSelectElement;
+    const dvirkaOpt = Array.from(cncSelect.options).find((o) =>
+      o.textContent?.includes('Dvířka'),
+    );
+    expect(dvirkaOpt).toBeDefined();
+    if (dvirkaOpt) {
+      fireEvent.change(cncSelect, { target: { value: dvirkaOpt.value } });
+    }
+    const horniView = screen.getByTestId('cnc-face-view-Horní');
+    const horniTitles = Array.from(horniView.querySelectorAll('svg title')).map(
+      (t) => t.textContent ?? '',
+    );
+    expect(horniTitles.some((t) => t.includes('Ø 35 mm'))).toBe(true);
+    expect(horniTitles.some((t) => t.includes('Ø 5 mm'))).toBe(true);
+
+    // Verify Order Entry lists door & drawer panels under updated materials + CNC rows
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    expect(
+      screen.getByRole('heading', { name: /H1145 ST10 Dub Bardolino/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /DTDL 16 Egger U708 ST9 Světle šedá/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Dvířka')).toBeInTheDocument();
+    expect(screen.getByText(/Čelo zásuvky 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Dno zásuvky 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Záda zásuvky 1/)).toBeInTheDocument();
+    expect(screen.getByText('Záda zásuvky 3')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Rozbalit všechna CNC' }));
+    expect(screen.getAllByText('35').length).toBeGreaterThan(0);
+
+    // Verify Hardware BOM includes hinges, plates, drawer slides, and handles
+    fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
+    expect(screen.getByText('M0900296')).toBeInTheDocument();
+    expect(screen.getByText('M0900297')).toBeInTheDocument();
+    expect(screen.getByText('M0900833')).toBeInTheDocument();
+    expect(screen.getByText('M0900149')).toBeInTheDocument();
+    expect(screen.getByText('M0901623')).toBeInTheDocument();
+    expect(screen.getByText('M0900613')).toBeInTheDocument();
+
+    // Return to Configurator -> Fronts tab and delete all 3 drawers including the last remaining drawer
+    fireEvent.click(screen.getByRole('tab', { name: 'Konfigurátor a 2D / CNC náhled' }));
+    fireEvent.click(
+      within(screen.getByRole('tablist', { name: 'Sekce parametrů skříňky' })).getByRole('tab', {
+        name: /Dvířka a zásuvky/i,
+      }),
+    );
+    const frontsTabForDel = screen.getByLabelText('Dvířka a zásuvky po zónách');
+    fireEvent.click(within(frontsTabForDel).getByRole('button', { name: /Z2 ·/ }));
+    fireEvent.click(within(frontsTabForDel).getByRole('button', { name: 'Smazat zásuvku #3' }));
+    fireEvent.click(within(frontsTabForDel).getByRole('button', { name: 'Smazat zásuvku #2' }));
+    fireEvent.click(within(frontsTabForDel).getByRole('button', { name: 'Smazat zásuvku #1' }));
+    expect(
+      within(frontsTabForDel).getByRole('button', { name: 'Bez čela' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('edits Stage 3 hinge & drawer defaults in HardwareSettingsModal and migrates Stage 2 JSON cleanly', () => {
+    render(<App />);
+
+    // Edit Stage 3 defaults in HardwareSettingsModal
+    fireEvent.click(screen.getByRole('button', { name: 'Nastavení kování projektu' }));
+    const hwDialog = screen.getByRole('dialog', { name: 'Nastavení kování projektu' });
+    fireEvent.change(within(hwDialog).getByLabelText(/Výchozí systém zásuvek/i), {
+      target: { value: 'strongroll' },
+    });
+    fireEvent.change(within(hwDialog).getByLabelText(/Miska Ø \(mm\)/i), {
+      target: { value: '35' },
+    });
+    fireEvent.change(within(hwDialog).getByLabelText(/Podložka od hrany/i), {
+      target: { value: '38' },
+    });
+    fireEvent.click(within(hwDialog).getByLabelText(/Výchozí přidání krytek pantů/i));
+    fireEvent.click(within(hwDialog).getByRole('button', { name: 'Uložit pro celý projekt' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nastavení kování projektu' }));
+    const reopened = screen.getByRole('dialog', { name: 'Nastavení kování projektu' });
+    expect(
+      (within(reopened).getByLabelText(/Výchozí systém zásuvek/i) as HTMLSelectElement).value,
+    ).toBe('strongroll');
+    expect(
+      (within(reopened).getByLabelText(/Podložka od hrany/i) as HTMLInputElement).value,
+    ).toBe('38');
+    expect(
+      (within(reopened).getByLabelText(/Výchozí přidání krytek pantů/i) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Zavřít' }));
+
+    // Migrate Stage 2 JSON without drawerMaterialId or zone.front
+    const stage2Project = createDefaultProject();
+    delete stage2Project.cabinets[0].drawerMaterialId;
+    stage2Project.cabinets[0].interior = splitZoneNode(
+      createEmptyInteriorZone(),
+      'zone-root',
+      'vertical',
+      { splitId: 'sv-legacy' },
+    );
+    const stage2Migrated = parseImportedProjectJson(JSON.stringify(stage2Project));
+    expect(stage2Migrated.project.cabinets[0].drawerMaterialId).toBe(32);
+
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(stage2Project));
+    const reloadedLegacy = loadWorkspaceState();
+    expect(reloadedLegacy.project.cabinets[0].drawerMaterialId).toBe(32);
+
+    // Round-trip Stage 3 JSON with 4-side doors + StrongBox drawers + custom drawerMaterialId
+    const stage3Project = createDefaultProject();
+    stage3Project.cabinets[0].drawerMaterialId = 410;
+    stage3Project.cabinets[0].frontMaterialId = 195;
+    let tree = splitZoneNode(createEmptyInteriorZone(), 'zone-root', 'vertical', {
+      splitId: 'sv-stage3',
+    });
+    tree = setZoneFront(
+      tree,
+      'sv-stage3-z1',
+      createDefaultZoneDoorConfig({
+        openingSide: 'dvoukřídlá',
+        overlays: {
+          ...createDefaultFourSideOverlay('naložená'),
+          top: 'vložená',
+        },
+        handle: { handleCode: 'M0901623', orientation: 'svisle', position: 'horni-roh' },
+      }),
+    );
+    tree = setZoneFront(
+      tree,
+      'sv-stage3-z2',
+      createDefaultZoneDrawersConfig({
+        system: 'strongbox',
+        handle: { handleCode: 'M0900613', orientation: 'vodorovne', position: 'stred' },
+      }),
+    );
+    stage3Project.cabinets[0].interior = tree;
+
+    const exported = serializeProjectForExport(stage3Project);
+    const reimported = parseImportedProjectJson(exported);
+    expect(reimported.project.cabinets[0].drawerMaterialId).toBe(410);
+    expect(reimported.project.cabinets[0].frontMaterialId).toBe(195);
+    expect(reimported.project.cabinets[0].interior).toEqual(tree);
   });
 });

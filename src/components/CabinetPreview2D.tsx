@@ -28,6 +28,8 @@ interface CabinetPreview2DProps {
   onSelectPanel?: (panelId: string) => void;
   selectedZoneId?: string;
   onSelectZone?: (zoneId: string) => void;
+  hideFronts?: boolean;
+  onToggleHideFronts?: () => void;
   viewMode?: PreviewViewMode;
   onViewModeChange?: (mode: PreviewViewMode) => void;
 }
@@ -46,7 +48,17 @@ interface RenderBoxItem {
   label: string;
   title: string;
   box: Box3D;
-  kind: 'carcass' | 'back' | 'plinth' | 'leg' | 'divider' | 'fixed-shelf' | 'adj-shelf';
+  kind:
+    | 'carcass'
+    | 'back'
+    | 'plinth'
+    | 'leg'
+    | 'divider'
+    | 'fixed-shelf'
+    | 'adj-shelf'
+    | 'front'
+    | 'drawer-box'
+    | 'drawer-rail';
   isSelected: boolean;
 }
 
@@ -92,12 +104,22 @@ function isFixedShelfPanel(panel: CalculatedPanel): boolean {
   return panel.id.includes(':pevna-police-');
 }
 
+function isFrontPanel(panel: CalculatedPanel): boolean {
+  return panel.role === 'dvirka' || panel.role === 'celo-zasuvky';
+}
+
+function isDrawerBoxPanel(panel: CalculatedPanel): boolean {
+  return panel.role === 'dno-zasuvky' || panel.role === 'zada-zasuvky';
+}
+
 function isSystem32Op(op: CalculatedPanel['cncOperations'][number]): boolean {
   return op.id.includes(':sys32-') || Boolean(op.note?.includes('Systém 32'));
 }
 
 function getPanelFill(panel: CalculatedPanel, isSelected: boolean): string {
   if (isSelected) return '#d1fae5';
+  if (isFrontPanel(panel)) return '#fafaf9';
+  if (isDrawerBoxPanel(panel)) return '#f1f5f9';
   if (isAdjustableShelfPanel(panel)) return '#e0f2fe';
   if (panel.role === 'pricka' || isFixedShelfPanel(panel)) return '#e2e8f0';
   switch (panel.role) {
@@ -112,6 +134,8 @@ function getPanelFill(panel: CalculatedPanel, isSelected: boolean): string {
 
 function getPanelStroke(panel: CalculatedPanel, isSelected: boolean): string {
   if (isSelected) return '#047857';
+  if (isFrontPanel(panel)) return '#1e293b';
+  if (isDrawerBoxPanel(panel)) return '#475569';
   if (panel.role === 'zada') return '#92400e';
   if (isAdjustableShelfPanel(panel)) return '#0369a1';
   if (panel.role === 'pricka') return '#334155';
@@ -145,6 +169,12 @@ function getBoxBaseColor(kind: RenderBoxItem['kind'], isSelected: boolean): stri
       return '#e5e7eb';
     case 'adj-shelf':
       return '#e0f2fe';
+    case 'front':
+      return '#fafaf9';
+    case 'drawer-box':
+      return '#e2e8f0';
+    case 'drawer-rail':
+      return '#cbd5e1';
     default:
       return '#f1f5f9';
   }
@@ -161,6 +191,11 @@ function getBoxStrokeColor(kind: RenderBoxItem['kind'], isSelected: boolean): st
       return '#0369a1';
     case 'divider':
       return '#334155';
+    case 'front':
+      return '#1e293b';
+    case 'drawer-box':
+    case 'drawer-rail':
+      return '#475569';
     default:
       return '#475569';
   }
@@ -643,9 +678,10 @@ function buildCabinetRenderBoxes(
     placement?: CabinetPlacement;
     instanceId?: string;
     instanceLabel?: string;
+    hideFronts?: boolean;
   } = {},
 ): RenderBoxItem[] {
-  const { cabinet, geometry, panels } = calculation;
+  const { cabinet, geometry, panels, frontVisuals } = calculation;
   const W = Math.max(100, geometry.outerWidthMm);
   const D = Math.max(100, geometry.outerDepthMm);
   const hPlinth = geometry.plinthHeightMm;
@@ -653,19 +689,27 @@ function buildCabinetRenderBoxes(
   const resolvedInstanceId = options.instanceId ?? cabinet.id;
   const resolvedLabel = options.instanceLabel ?? cabinet.name;
 
-  const rawBoxes: RenderBoxItem[] = panels.map((panel) => {
+  const visiblePanels = options.hideFronts
+    ? panels.filter((panel) => !isFrontPanel(panel))
+    : panels;
+
+  const rawBoxes: RenderBoxItem[] = visiblePanels.map((panel) => {
     const kind: RenderBoxItem['kind'] =
       panel.role === 'zada'
         ? 'back'
         : panel.role === 'sokl'
           ? 'plinth'
-          : isAdjustableShelfPanel(panel)
-            ? 'adj-shelf'
-            : isFixedShelfPanel(panel)
-              ? 'fixed-shelf'
-              : panel.role === 'pricka'
-                ? 'divider'
-                : 'carcass';
+          : isFrontPanel(panel)
+            ? 'front'
+            : isDrawerBoxPanel(panel)
+              ? 'drawer-box'
+              : isAdjustableShelfPanel(panel)
+                ? 'adj-shelf'
+                : isFixedShelfPanel(panel)
+                  ? 'fixed-shelf'
+                  : panel.role === 'pricka'
+                    ? 'divider'
+                    : 'carcass';
 
     return {
       id: `${resolvedInstanceId}:${panel.id}`,
@@ -682,6 +726,33 @@ function buildCabinetRenderBoxes(
           : panel.id === options.selectedPanelId,
     };
   });
+
+  // Render metal drawer sides / rails from frontVisuals
+  for (const slide of frontVisuals.drawerSlides) {
+    const railTitle = `${resolvedLabel} · Kovová bočnice / výsuv ${slide.slideCode} (NL ${slide.nominalLengthMm} mm, H ${slide.sideHeightMm} mm)`;
+    rawBoxes.push(
+      {
+        id: `${resolvedInstanceId}:${slide.id}:L`,
+        cabinetId: cabinet.id,
+        instanceId: resolvedInstanceId,
+        label: `Výsuv ${slide.slideCode} (L)`,
+        title: railTitle,
+        box: transformBoxByPlacement(slide.leftRailWorld, W, D, placement),
+        kind: 'drawer-rail',
+        isSelected: false,
+      },
+      {
+        id: `${resolvedInstanceId}:${slide.id}:R`,
+        cabinetId: cabinet.id,
+        instanceId: resolvedInstanceId,
+        label: `Výsuv ${slide.slideCode} (P)`,
+        title: railTitle,
+        box: transformBoxByPlacement(slide.rightRailWorld, W, D, placement),
+        kind: 'drawer-rail',
+        isSelected: false,
+      },
+    );
+  }
 
   if (cabinet.baseMode === 'nozky' && hPlinth > 0) {
     const legHalf = 14;
@@ -938,6 +1009,7 @@ function buildCabinetConnectionMarkers(
     const az = panel.frame3D.axisZ;
 
     for (const op of panel.cncOperations) {
+      if (op.id.includes(':handle-') || op.id.includes(':hinge-cup-')) continue;
       const sys32 = isSystem32Op(op);
       if (
         !sys32 &&
@@ -1228,12 +1300,358 @@ function renderShelfPinsForQuad(
   });
 }
 
+type FrontMarker3D =
+  | {
+      kind: 'handle';
+      id: string;
+      instanceId: string;
+      panelId: string;
+      handleCode: string;
+      axis: AxisName;
+      c: number;
+      normalSign: 1 | -1;
+      u: number;
+      v: number;
+      normalWorld: Vec3;
+      centerWorld: Vec3;
+      holePointsWorld: Vec3[];
+      title: string;
+    }
+  | {
+      kind: 'hinge-cup';
+      id: string;
+      instanceId: string;
+      panelId: string;
+      hingeCode: string;
+      axis: AxisName;
+      c: number;
+      normalSign: 1 | -1;
+      u: number;
+      v: number;
+      t1: Vec3;
+      t2: Vec3;
+      centerWorld: Vec3;
+      radiusMm: number;
+      title: string;
+    }
+  | {
+      kind: 'hinge-plate';
+      id: string;
+      instanceId: string;
+      panelId: string;
+      plateCode: string;
+      axis: AxisName;
+      c: number;
+      normalSign: 1 | -1;
+      u: number;
+      v: number;
+      tY: Vec3;
+      tZ: Vec3;
+      centerWorld: Vec3;
+      title: string;
+    };
+
+function resolveWorldQuadCoords(worldNormal: Vec3, worldPt: Vec3): {
+  axis: AxisName;
+  normalSign: 1 | -1;
+  c: number;
+  u: number;
+  v: number;
+  t1: Vec3;
+  t2: Vec3;
+} {
+  let axis: AxisName = 'z';
+  if (Math.abs(worldNormal.x) > 0.9) axis = 'x';
+  else if (Math.abs(worldNormal.y) > 0.9) axis = 'y';
+  const normalSign: 1 | -1 = worldNormal[axis] >= 0 ? 1 : -1;
+  const c = worldPt[axis];
+  const u = axis === 'x' ? worldPt.y : worldPt.x;
+  const v = axis === 'z' ? worldPt.y : worldPt.z;
+  const t1: Vec3 = axis === 'x' ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const t2: Vec3 = axis === 'z' ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 };
+  return { axis, normalSign, c, u, v, t1, t2 };
+}
+
+function buildCabinetFrontHardwareMarkers(
+  calculation: CabinetCalculationResult,
+  options: {
+    instanceId?: string;
+    placement?: CabinetPlacement;
+    hideFronts?: boolean;
+  } = {},
+): FrontMarker3D[] {
+  const { cabinet, geometry, frontVisuals } = calculation;
+  const W = Math.max(100, geometry.outerWidthMm);
+  const D = Math.max(100, geometry.outerDepthMm);
+  const placement = options.placement ?? { xMm: 0, yMm: 0, zMm: 0, rotationDeg: 0 };
+  const resolvedInstanceId = options.instanceId ?? cabinet.id;
+  const markers: FrontMarker3D[] = [];
+
+  if (!options.hideFronts) {
+    for (const handle of frontVisuals.handles) {
+      const worldCenter = transformPointByPlacement(handle.centerWorld, W, D, placement);
+      const worldNormal = transformDirByPlacement({ x: 0, y: 0, z: 1 }, placement);
+      const coords = resolveWorldQuadCoords(worldNormal, worldCenter);
+      markers.push({
+        kind: 'handle',
+        id: `${resolvedInstanceId}:${handle.id}`,
+        instanceId: resolvedInstanceId,
+        panelId: handle.panelId,
+        handleCode: handle.handleCode,
+        axis: coords.axis,
+        c: coords.c,
+        normalSign: coords.normalSign,
+        u: coords.u,
+        v: coords.v,
+        normalWorld: worldNormal,
+        centerWorld: worldCenter,
+        holePointsWorld: handle.holePointsWorld.map((pt) =>
+          transformPointByPlacement(pt, W, D, placement),
+        ),
+        title: `${handle.handleName} (${handle.handleCode})`,
+      });
+    }
+
+    for (const hinge of frontVisuals.hinges) {
+      const worldCup = transformPointByPlacement(hinge.cupCenterWorld, W, D, placement);
+      const cupNormal = transformDirByPlacement({ x: 0, y: 0, z: -1 }, placement);
+      const cupCoords = resolveWorldQuadCoords(cupNormal, worldCup);
+      markers.push({
+        kind: 'hinge-cup',
+        id: `${resolvedInstanceId}:${hinge.id}:cup`,
+        instanceId: resolvedInstanceId,
+        panelId: hinge.doorPanelId,
+        hingeCode: hinge.hingeCode,
+        axis: cupCoords.axis,
+        c: cupCoords.c,
+        normalSign: cupCoords.normalSign,
+        u: cupCoords.u,
+        v: cupCoords.v,
+        t1: cupCoords.t1,
+        t2: cupCoords.t2,
+        centerWorld: worldCup,
+        radiusMm: hinge.cupDiameterMm / 2,
+        title: `Miska pantu Ø ${hinge.cupDiameterMm} mm (${hinge.hingeCode})`,
+      });
+    }
+  }
+
+  for (const hinge of frontVisuals.hinges) {
+    if (!hinge.wallPanelId) continue;
+    const worldPlate = transformPointByPlacement(hinge.plateCenterWorld, W, D, placement);
+    const wallNormalLocal: Vec3 =
+      hinge.side === 'left' ? { x: 1, y: 0, z: 0 } : { x: -1, y: 0, z: 0 };
+    const plateNormal = transformDirByPlacement(wallNormalLocal, placement);
+    const plateCoords = resolveWorldQuadCoords(plateNormal, worldPlate);
+    const tY: Vec3 = { x: 0, y: 1, z: 0 };
+    const tZ = transformDirByPlacement({ x: 0, y: 0, z: 1 }, placement);
+    markers.push({
+      kind: 'hinge-plate',
+      id: `${resolvedInstanceId}:${hinge.id}:plate`,
+      instanceId: resolvedInstanceId,
+      panelId: hinge.wallPanelId,
+      plateCode: hinge.mountingPlateCode ?? hinge.hingeCode,
+      axis: plateCoords.axis,
+      c: plateCoords.c,
+      normalSign: plateCoords.normalSign,
+      u: plateCoords.u,
+      v: plateCoords.v,
+      tY,
+      tZ,
+      centerWorld: worldPlate,
+      title: `Podložka pantu (${hinge.mountingPlateCode ?? hinge.hingeCode})`,
+    });
+  }
+
+  return markers;
+}
+
+function renderFrontHardwareForQuad(
+  q: BspQuad,
+  markers: ReadonlyArray<FrontMarker3D>,
+  project: (pt: Vec3) => ProjectedPoint,
+  drawnIds: Set<string>,
+) {
+  if (!q.panelId) return null;
+  const matched = markers.filter(
+    (m) =>
+      !drawnIds.has(m.id) &&
+      m.panelId === q.panelId &&
+      (q.instanceId === undefined || m.instanceId === q.instanceId) &&
+      m.axis === q.axis &&
+      m.normalSign === q.normalSign &&
+      Math.abs(m.c - q.c) < 1.2 &&
+      m.u >= q.u0 - 4 &&
+      m.u <= q.u1 + 4 &&
+      m.v >= q.v0 - 4 &&
+      m.v <= q.v1 + 4,
+  );
+  if (matched.length === 0) return null;
+
+  return matched.map((m) => {
+    drawnIds.add(m.id);
+    if (m.kind === 'handle') {
+      const n = m.normalWorld;
+      const standoffMm = 18;
+      if (m.holePointsWorld.length >= 2) {
+        const b1 = project(m.holePointsWorld[0]);
+        const b2 = project(m.holePointsWorld[1]);
+        const t1 = project({
+          x: m.holePointsWorld[0].x + n.x * standoffMm,
+          y: m.holePointsWorld[0].y + n.y * standoffMm,
+          z: m.holePointsWorld[0].z + n.z * standoffMm,
+        });
+        const t2 = project({
+          x: m.holePointsWorld[1].x + n.x * standoffMm,
+          y: m.holePointsWorld[1].y + n.y * standoffMm,
+          z: m.holePointsWorld[1].z + n.z * standoffMm,
+        });
+        return (
+          <g key={m.id} data-hardware-kind="handle" data-handle-code={m.handleCode}>
+            <title>{m.title}</title>
+            <line
+              x1={b1.sx.toFixed(1)}
+              y1={b1.sy.toFixed(1)}
+              x2={t1.sx.toFixed(1)}
+              y2={t1.sy.toFixed(1)}
+              stroke="#475569"
+              strokeWidth="2.2"
+            />
+            <line
+              x1={b2.sx.toFixed(1)}
+              y1={b2.sy.toFixed(1)}
+              x2={t2.sx.toFixed(1)}
+              y2={t2.sy.toFixed(1)}
+              stroke="#475569"
+              strokeWidth="2.2"
+            />
+            <line
+              x1={t1.sx.toFixed(1)}
+              y1={t1.sy.toFixed(1)}
+              x2={t2.sx.toFixed(1)}
+              y2={t2.sy.toFixed(1)}
+              stroke="#1e293b"
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+            <line
+              x1={t1.sx.toFixed(1)}
+              y1={t1.sy.toFixed(1)}
+              x2={t2.sx.toFixed(1)}
+              y2={t2.sy.toFixed(1)}
+              stroke="#cbd5e1"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+          </g>
+        );
+      }
+
+      const b = project(m.centerWorld);
+      const tip = project({
+        x: m.centerWorld.x + n.x * 16,
+        y: m.centerWorld.y + n.y * 16,
+        z: m.centerWorld.z + n.z * 16,
+      });
+      return (
+        <g key={m.id} data-hardware-kind="handle" data-handle-code={m.handleCode}>
+          <title>{m.title}</title>
+          <line
+            x1={b.sx.toFixed(1)}
+            y1={b.sy.toFixed(1)}
+            x2={tip.sx.toFixed(1)}
+            y2={tip.sy.toFixed(1)}
+            stroke="#475569"
+            strokeWidth="2.4"
+          />
+          <circle
+            cx={tip.sx.toFixed(1)}
+            cy={tip.sy.toFixed(1)}
+            r={4.2}
+            fill="#64748b"
+            stroke="#1e293b"
+            strokeWidth="1.1"
+          />
+        </g>
+      );
+    }
+
+    if (m.kind === 'hinge-cup') {
+      const steps = 12;
+      const pts: ProjectedPoint[] = [];
+      for (let i = 0; i < steps; i += 1) {
+        const ang = (i / steps) * Math.PI * 2;
+        const ca = Math.cos(ang) * m.radiusMm;
+        const sa = Math.sin(ang) * m.radiusMm;
+        pts.push(
+          project({
+            x: m.centerWorld.x + m.t1.x * ca + m.t2.x * sa,
+            y: m.centerWorld.y + m.t1.y * ca + m.t2.y * sa,
+            z: m.centerWorld.z + m.t1.z * ca + m.t2.z * sa,
+          }),
+        );
+      }
+      return (
+        <g key={m.id} data-hardware-kind="hinge-cup" data-hinge-code={m.hingeCode}>
+          <title>{m.title}</title>
+          <polygon
+            points={pts.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' ')}
+            fill="#cbd5e1"
+            fillOpacity={0.9}
+            stroke="#334155"
+            strokeWidth="1.1"
+          />
+        </g>
+      );
+    }
+
+    // hinge-plate
+    const hy = 20;
+    const hz = 10;
+    const corners = [
+      project({
+        x: m.centerWorld.x - m.tY.x * hy - m.tZ.x * hz,
+        y: m.centerWorld.y - m.tY.y * hy - m.tZ.y * hz,
+        z: m.centerWorld.z - m.tY.z * hy - m.tZ.z * hz,
+      }),
+      project({
+        x: m.centerWorld.x + m.tY.x * hy - m.tZ.x * hz,
+        y: m.centerWorld.y + m.tY.y * hy - m.tZ.y * hz,
+        z: m.centerWorld.z + m.tY.z * hy - m.tZ.z * hz,
+      }),
+      project({
+        x: m.centerWorld.x + m.tY.x * hy + m.tZ.x * hz,
+        y: m.centerWorld.y + m.tY.y * hy + m.tZ.y * hz,
+        z: m.centerWorld.z + m.tY.z * hy + m.tZ.z * hz,
+      }),
+      project({
+        x: m.centerWorld.x - m.tY.x * hy + m.tZ.x * hz,
+        y: m.centerWorld.y - m.tY.y * hy + m.tZ.y * hz,
+        z: m.centerWorld.z - m.tY.z * hy + m.tZ.z * hz,
+      }),
+    ];
+    return (
+      <g key={m.id} data-hardware-kind="hinge-plate" data-plate-code={m.plateCode}>
+        <title>{m.title}</title>
+        <polygon
+          points={corners.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' ')}
+          fill="#94a3b8"
+          fillOpacity={0.9}
+          stroke="#334155"
+          strokeWidth="0.9"
+        />
+      </g>
+    );
+  });
+}
+
 interface Cabinet3DOrbitViewProps {
   calculation: CabinetCalculationResult;
   selectedPanelId?: string;
   onSelectPanel?: (panelId: string) => void;
   selectedZoneId?: string;
   onSelectZone?: (zoneId: string) => void;
+  hideFronts?: boolean;
 }
 
 function Cabinet3DOrbitView({
@@ -1242,6 +1660,7 @@ function Cabinet3DOrbitView({
   onSelectPanel,
   selectedZoneId,
   onSelectZone,
+  hideFronts = false,
 }: Cabinet3DOrbitViewProps) {
   const [yawDeg, setYawDeg] = useState(34);
   const [pitchDeg, setPitchDeg] = useState(20);
@@ -1271,9 +1690,9 @@ function Cabinet3DOrbitView({
   const { project, camPos } = camera;
 
   const bspTree = useMemo(() => {
-    const boxes = buildCabinetRenderBoxes(calculation, { selectedPanelId });
+    const boxes = buildCabinetRenderBoxes(calculation, { selectedPanelId, hideFronts });
     return buildBspTree(boxes.flatMap(boxToBspQuads));
-  }, [calculation, selectedPanelId]);
+  }, [calculation, selectedPanelId, hideFronts]);
 
   const connectionMarkers = useMemo(
     () => buildCabinetConnectionMarkers(calculation),
@@ -1285,10 +1704,16 @@ function Cabinet3DOrbitView({
     [calculation],
   );
 
+  const frontHardwareMarkers = useMemo(
+    () => buildCabinetFrontHardwareMarkers(calculation, { hideFronts }),
+    [calculation, hideFronts],
+  );
+
   const orderedQuads: BspQuad[] = [];
   collectBspBackToFront(bspTree, camPos, orderedQuads);
   const drawnMarkerIds = new Set<string>();
   const drawnShelfPinIds = new Set<string>();
+  const drawnFrontMarkerIds = new Set<string>();
 
   const selectedPanel = panels.find((p) => p.id === selectedPanelId);
   const selectedZone =
@@ -1540,6 +1965,7 @@ function Cabinet3DOrbitView({
                 })}
               {renderVisibleConnectionsForQuad(q, connectionMarkers, project, drawnMarkerIds)}
               {renderShelfPinsForQuad(q, shelfPinMarkers, project, drawnShelfPinIds)}
+              {renderFrontHardwareForQuad(q, frontHardwareMarkers, project, drawnFrontMarkerIds)}
             </g>
           );
         })}
@@ -1678,6 +2104,7 @@ interface SetAssemblyPreviewProps {
   cabinets: CabinetCalculationResult[];
   placements: Record<string, CabinetPlacement>;
   selectedCabinetId: string;
+  hideFronts?: boolean;
   onSelectCabinet: (cabinetId: string) => void;
   onChangePlacement: (cabinetId: string, placement: CabinetPlacement) => void;
   onArrangeInRow: () => void;
@@ -1736,6 +2163,7 @@ export function SetAssemblyPreview({
   cabinets,
   placements,
   selectedCabinetId,
+  hideFronts = false,
   onSelectCabinet,
   onChangePlacement,
   onArrangeInRow,
@@ -1842,10 +2270,11 @@ export function SetAssemblyPreview({
         placement: normalizedPlacements[inst.instanceId],
         instanceId: inst.instanceId,
         instanceLabel: inst.label,
+        hideFronts,
       }),
     );
     return buildBspTree(allBoxes.flatMap(boxToBspQuads));
-  }, [setInstances, normalizedPlacements, effectiveSelectedInstanceId]);
+  }, [setInstances, normalizedPlacements, effectiveSelectedInstanceId, hideFronts]);
 
   const connectionMarkers = useMemo(
     () =>
@@ -1869,10 +2298,23 @@ export function SetAssemblyPreview({
     [setInstances, normalizedPlacements],
   );
 
+  const setFrontHardwareMarkers = useMemo(
+    () =>
+      setInstances.flatMap((inst) =>
+        buildCabinetFrontHardwareMarkers(inst.calc, {
+          instanceId: inst.instanceId,
+          placement: normalizedPlacements[inst.instanceId],
+          hideFronts,
+        }),
+      ),
+    [setInstances, normalizedPlacements, hideFronts],
+  );
+
   const orderedQuads: BspQuad[] = [];
   collectBspBackToFront(bspTree, camPos, orderedQuads);
   const drawnSetMarkerIds = new Set<string>();
   const drawnSetPinIds = new Set<string>();
+  const drawnSetFrontMarkerIds = new Set<string>();
 
   const selectedInstance =
     setInstances.find((inst) => inst.instanceId === effectiveSelectedInstanceId) ?? setInstances[0];
@@ -2487,6 +2929,7 @@ export function SetAssemblyPreview({
                   })}
                 {renderVisibleConnectionsForQuad(q, connectionMarkers, project, drawnSetMarkerIds)}
                 {renderShelfPinsForQuad(q, setShelfPinMarkers, project, drawnSetPinIds)}
+                {renderFrontHardwareForQuad(q, setFrontHardwareMarkers, project, drawnSetFrontMarkerIds)}
               </g>
             );
           })}
@@ -2574,6 +3017,7 @@ interface TechnicalDrawing2DProps {
   onSelectPanel?: (panelId: string) => void;
   selectedZoneId?: string;
   onSelectZone?: (zoneId: string) => void;
+  hideFronts?: boolean;
 }
 
 function TechnicalDrawing2D({
@@ -2582,8 +3026,10 @@ function TechnicalDrawing2D({
   onSelectPanel,
   selectedZoneId,
   onSelectZone,
+  hideFronts = false,
 }: TechnicalDrawing2DProps) {
-  const { cabinet, geometry, panels, carcassMaterial, backMaterial, zones } = calculation;
+  const { cabinet, geometry, panels, carcassMaterial, backMaterial, zones, frontVisuals } =
+    calculation;
   const W = Math.max(100, geometry.outerWidthMm);
   const H = Math.max(100, geometry.outerHeightMm);
   const D = Math.max(100, geometry.outerDepthMm);
@@ -2609,14 +3055,33 @@ function TechnicalDrawing2D({
   const sideOriginX = sideRegion.x + (sideRegion.w - sideBoxW) / 2;
   const sideOriginY = frontOriginY;
 
-  const orderedForFront = [...panels].sort((a, b) => {
-    const rank = (p: CalculatedPanel) => (p.role === 'zada' ? 0 : p.role === 'sokl' ? 2 : 1);
+  const visible2DPanels = hideFronts
+    ? panels.filter((p) => !isFrontPanel(p))
+    : panels;
+
+  const orderedForFront = [...visible2DPanels].sort((a, b) => {
+    const rank = (p: CalculatedPanel) =>
+      p.role === 'zada'
+        ? 0
+        : isFrontPanel(p)
+          ? 4
+          : p.role === 'sokl'
+            ? 3
+            : isDrawerBoxPanel(p)
+              ? 2
+              : 1;
     return rank(a) - rank(b);
   });
 
-  const orderedForSide = [...panels].sort((a, b) => {
+  const orderedForSide = [...visible2DPanels].sort((a, b) => {
     const rank = (p: CalculatedPanel) =>
-      p.role === 'bok-levy' || p.role === 'bok-pravy' ? 0 : p.role === 'zada' ? 2 : 1;
+      p.role === 'bok-levy' || p.role === 'bok-pravy'
+        ? 0
+        : isFrontPanel(p)
+          ? 3
+          : p.role === 'zada'
+            ? 2
+            : 1;
     return rank(a) - rank(b);
   });
 
@@ -2889,6 +3354,128 @@ function TechnicalDrawing2D({
               </g>
             );
           })}
+
+          {/* 2D Front metal drawer sides / rails (visible behind/when fronts hidden) */}
+          {frontVisuals.drawerSlides.map((slide) => {
+            const drawRailRect = (b: Box3D, tag: string) => (
+              <rect
+                key={`fr-${slide.id}-${tag}`}
+                data-hardware-kind="drawer-slide"
+                data-slide-code={slide.slideCode}
+                x={frontOriginX + b.minX * sharedScale}
+                y={frontOriginY + (H - b.maxY) * sharedScale}
+                width={Math.max(2, (b.maxX - b.minX) * sharedScale)}
+                height={Math.max(2, (b.maxY - b.minY) * sharedScale)}
+                fill="#cbd5e1"
+                fillOpacity={0.75}
+                stroke="#475569"
+                strokeWidth="0.9"
+                className="pointer-events-none"
+              >
+                <title>{`Výsuv ${slide.slideCode} (NL ${slide.nominalLengthMm} mm, H ${slide.sideHeightMm} mm)`}</title>
+              </rect>
+            );
+            return hideFronts ? (
+              <g key={`fr-g-${slide.id}`}>
+                {drawRailRect(slide.leftRailWorld, 'L')}
+                {drawRailRect(slide.rightRailWorld, 'R')}
+              </g>
+            ) : null;
+          })}
+
+          {/* 2D Front hinge opening lines and handles (when fronts are visible) */}
+          {!hideFronts &&
+            (() => {
+              const hingesByDoor = new Map<string, typeof frontVisuals.hinges>();
+              for (const h of frontVisuals.hinges) {
+                const list = hingesByDoor.get(h.doorPanelId) ?? [];
+                list.push(h);
+                hingesByDoor.set(h.doorPanelId, list);
+              }
+              return Array.from(hingesByDoor.entries()).map(([doorId, doorHinges]) => {
+                const doorPanel = visible2DPanels.find((p) => p.id === doorId);
+                if (!doorPanel) return null;
+                const b = doorPanel.bounds3D;
+                const xL = frontOriginX + b.minX * sharedScale;
+                const xR = frontOriginX + b.maxX * sharedScale;
+                const yT = frontOriginY + (H - b.maxY) * sharedScale;
+                const yB = frontOriginY + (H - b.minY) * sharedScale;
+                const yMid = (yT + yB) / 2;
+                const isLeftHinged = doorHinges[0].side === 'left';
+                const hingeX = isLeftHinged ? xL : xR;
+                const openX = isLeftHinged ? xR : xL;
+                return (
+                  <g
+                    key={`fh-${doorId}`}
+                    data-hardware-kind="hinge-swing"
+                    className="pointer-events-none"
+                  >
+                    <polyline
+                      points={`${hingeX},${yT} ${openX},${yMid} ${hingeX},${yB}`}
+                      fill="none"
+                      stroke="#64748b"
+                      strokeWidth="0.9"
+                      strokeDasharray="4 3"
+                    />
+                    {doorHinges.map((h) => (
+                      <rect
+                        key={h.id}
+                        data-hardware-kind="hinge-cup"
+                        data-hinge-code={h.hingeCode}
+                        x={isLeftHinged ? xL + 1 : xR - 5}
+                        y={frontOriginY + (H - h.cupCenterWorld.y) * sharedScale - 3}
+                        width={4}
+                        height={6}
+                        fill="#94a3b8"
+                        stroke="#334155"
+                        strokeWidth="0.6"
+                      />
+                    ))}
+                  </g>
+                );
+              });
+            })()}
+
+          {!hideFronts &&
+            frontVisuals.handles.map((handle) => {
+              if (handle.holePointsWorld.length >= 2) {
+                const p1 = handle.holePointsWorld[0];
+                const p2 = handle.holePointsWorld[1];
+                return (
+                  <line
+                    key={`f-hdl-${handle.id}`}
+                    data-hardware-kind="handle"
+                    data-handle-code={handle.handleCode}
+                    x1={frontOriginX + p1.x * sharedScale}
+                    y1={frontOriginY + (H - p1.y) * sharedScale}
+                    x2={frontOriginX + p2.x * sharedScale}
+                    y2={frontOriginY + (H - p2.y) * sharedScale}
+                    stroke="#1e293b"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                    className="pointer-events-none"
+                  >
+                    <title>{`${handle.handleName} (${handle.handleCode})`}</title>
+                  </line>
+                );
+              }
+              return (
+                <circle
+                  key={`f-hdl-${handle.id}`}
+                  data-hardware-kind="handle"
+                  data-handle-code={handle.handleCode}
+                  cx={frontOriginX + handle.centerWorld.x * sharedScale}
+                  cy={frontOriginY + (H - handle.centerWorld.y) * sharedScale}
+                  r={3}
+                  fill="#475569"
+                  stroke="#0f172a"
+                  strokeWidth="0.8"
+                  className="pointer-events-none"
+                >
+                  <title>{`${handle.handleName} (${handle.handleCode})`}</title>
+                </circle>
+              );
+            })}
 
           {/* 2D Front Shelf Pins (Podpěrky) under adjustable shelves */}
           {adjustableShelfPins2D.map((pin) => {
@@ -3266,6 +3853,93 @@ function TechnicalDrawing2D({
             );
           })}
 
+          {/* 2D Side metal drawer slides / rails */}
+          {frontVisuals.drawerSlides.map((slide) => {
+            const b = slide.leftRailWorld;
+            return (
+              <rect
+                key={`sr-${slide.id}`}
+                data-hardware-kind="drawer-slide"
+                data-slide-code={slide.slideCode}
+                x={sideOriginX + b.minZ * sharedScale}
+                y={sideOriginY + (H - b.maxY) * sharedScale}
+                width={Math.max(2, (b.maxZ - b.minZ) * sharedScale)}
+                height={Math.max(2, (b.maxY - b.minY) * sharedScale)}
+                fill="#cbd5e1"
+                fillOpacity={0.22}
+                stroke="#475569"
+                strokeWidth="0.9"
+                strokeDasharray="3 2"
+                className="pointer-events-none"
+              >
+                <title>{`Výsuv ${slide.slideCode} (NL ${slide.nominalLengthMm} mm, H ${slide.sideHeightMm} mm)`}</title>
+              </rect>
+            );
+          })}
+
+          {/* 2D Side hinge mounting plates & cups */}
+          {frontVisuals.hinges.map((hinge) => (
+            <g key={`sh-${hinge.id}`} className="pointer-events-none">
+              <circle
+                data-hardware-kind="hinge-plate"
+                data-plate-code={hinge.mountingPlateCode ?? hinge.hingeCode}
+                cx={sideOriginX + hinge.plateCenterWorld.z * sharedScale}
+                cy={sideOriginY + (H - hinge.plateCenterWorld.y) * sharedScale}
+                r={2.4}
+                fill="#94a3b8"
+                stroke="#334155"
+                strokeWidth="0.8"
+              />
+              {!hideFronts && (
+                <circle
+                  data-hardware-kind="hinge-cup"
+                  data-hinge-code={hinge.hingeCode}
+                  cx={sideOriginX + hinge.cupCenterWorld.z * sharedScale}
+                  cy={sideOriginY + (H - hinge.cupCenterWorld.y) * sharedScale}
+                  r={2.6}
+                  fill="#cbd5e1"
+                  stroke="#334155"
+                  strokeWidth="0.8"
+                />
+              )}
+            </g>
+          ))}
+
+          {/* 2D Side handles protruding on +Z */}
+          {!hideFronts &&
+            frontVisuals.handles.map((handle) => {
+              const xBase = sideOriginX + handle.centerWorld.z * sharedScale;
+              const xTip = xBase + 16 * sharedScale;
+              const ys =
+                handle.holePointsWorld.length >= 2
+                  ? handle.holePointsWorld.map((pt) => sideOriginY + (H - pt.y) * sharedScale)
+                  : [sideOriginY + (H - handle.centerWorld.y) * sharedScale];
+              const yMin = Math.min(...ys);
+              const yMax = Math.max(...ys);
+              return (
+                <g
+                  key={`s-hdl-${handle.id}`}
+                  data-hardware-kind="handle"
+                  data-handle-code={handle.handleCode}
+                  className="pointer-events-none"
+                >
+                  <line x1={xBase} y1={yMin} x2={xTip} y2={yMin} stroke="#334155" strokeWidth="1.4" />
+                  {yMax !== yMin && (
+                    <line x1={xBase} y1={yMax} x2={xTip} y2={yMax} stroke="#334155" strokeWidth="1.4" />
+                  )}
+                  <line
+                    x1={xTip}
+                    y1={yMin}
+                    x2={xTip}
+                    y2={yMax === yMin ? yMin + 0.1 : yMax}
+                    stroke="#1e293b"
+                    strokeWidth="2.6"
+                    strokeLinecap="round"
+                  />
+                </g>
+              );
+            })}
+
           {/* 2D Side System 32 pin hole columns */}
           {sideSys32Points.map((pt) => (
             <circle
@@ -3505,12 +4179,17 @@ export function CabinetPreview2D({
   onSelectPanel,
   selectedZoneId,
   onSelectZone,
+  hideFronts: controlledHideFronts,
+  onToggleHideFronts,
   viewMode: controlledViewMode,
   onViewModeChange,
 }: CabinetPreview2DProps) {
   const [internalViewMode, setInternalViewMode] = useState<PreviewViewMode>('3d');
+  const [internalHideFronts, setInternalHideFronts] = useState(false);
   const viewMode = controlledViewMode ?? internalViewMode;
   const setViewMode = onViewModeChange ?? setInternalViewMode;
+  const hideFronts = controlledHideFronts ?? internalHideFronts;
+  const toggleHideFronts = onToggleHideFronts ?? (() => setInternalHideFronts((v) => !v));
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Přehled skříňky 3D a 2D výkres">
@@ -3520,34 +4199,48 @@ export function CabinetPreview2D({
             Přehled skříňky ({calculation.geometry.outerWidthMm} ×{' '}
             {calculation.geometry.outerHeightMm} × {calculation.geometry.outerDepthMm} mm)
           </div>
-          <div
-            className="flex items-center gap-1"
-            role="group"
-            aria-label="Přepnutí pohledu skříňky"
-          >
-            {(
-              [
-                { id: '3d', label: '3D pohled' },
-                { id: 'both-2d', label: '2D oba pohledy' },
-              ] as const
-            ).map((mode) => {
-              const active = viewMode === mode.id;
-              return (
-                <button
-                  key={mode.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setViewMode(mode.id)}
-                  className={`rounded px-2.5 py-1 text-xs font-semibold transition ${
-                    active
-                      ? 'bg-emerald-700 text-white'
-                      : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  {mode.label}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-2">
+            <div
+              className="flex items-center gap-1"
+              role="group"
+              aria-label="Přepnutí pohledu skříňky"
+            >
+              {(
+                [
+                  { id: '3d', label: '3D pohled' },
+                  { id: 'both-2d', label: '2D oba pohledy' },
+                ] as const
+              ).map((mode) => {
+                const active = viewMode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setViewMode(mode.id)}
+                    className={`rounded px-2.5 py-1 text-xs font-semibold transition ${
+                      active
+                        ? 'bg-emerald-700 text-white'
+                        : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              aria-pressed={hideFronts}
+              onClick={toggleHideFronts}
+              className={`rounded border px-2.5 py-1 text-xs font-semibold transition ${
+                hideFronts
+                  ? 'border-amber-400 bg-amber-100 text-amber-950'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Skrýt dvířka a čela
+            </button>
           </div>
         </div>
       )}
@@ -3559,6 +4252,7 @@ export function CabinetPreview2D({
           onSelectPanel={onSelectPanel}
           selectedZoneId={selectedZoneId}
           onSelectZone={onSelectZone}
+          hideFronts={hideFronts}
         />
       ) : (
         <TechnicalDrawing2D
@@ -3567,6 +4261,7 @@ export function CabinetPreview2D({
           onSelectPanel={onSelectPanel}
           selectedZoneId={selectedZoneId}
           onSelectZone={onSelectZone}
+          hideFronts={hideFronts}
         />
       )}
     </section>

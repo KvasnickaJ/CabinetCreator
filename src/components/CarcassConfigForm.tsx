@@ -8,12 +8,22 @@ import {
   type CalculatedPanel,
   type CalculatedZone,
   createEmptyInteriorZone,
+  DEFAULT_FRONT_BUFFER_Z_MM,
+  DEFAULT_FRONT_GAP_MM,
   findLayoutNodeById,
+  getAvailableDrawerLengths,
+  getAvailableDrawerSideHeights,
   getDefaultHardwareCatalog,
+  removeDrawerFromZone,
   removeShelfFromZone,
   removeSplitNode,
+  selectBestDrawerSlide,
+  setZoneFront,
   updateDividerJointOverride,
+  updateDrawerInZone,
   updateShelfInZone,
+  updateZoneDoorConfig,
+  updateZoneDrawersConfig,
   updateZoneSystem32,
 } from '../engine';
 import {
@@ -21,6 +31,7 @@ import {
   getShelfPinOptions,
   getSystem32RangePresetValue,
   patchFromSystem32RangePreset,
+  resolveFrontPanelOwner,
   resolveInteriorPanelOwner,
   SYSTEM32_RANGE_PRESETS,
 } from '../utils/storage';
@@ -32,7 +43,9 @@ import type {
   CabinetPartRole,
   CarcassJointId,
   CncFace,
+  DoorOpeningSide,
   DowelMode,
+  DrawerSideHeightMm,
   EdgeBandingSpec,
   EdgeBandingThicknessMm,
   HardwareItem,
@@ -40,6 +53,7 @@ import type {
   InteriorJointOverride,
   JoineryMethod,
   JointVisibility,
+  LayoutNode,
   LayoutZoneNode,
   MaterialItem,
   PanelCncEdges,
@@ -51,13 +65,20 @@ import type {
 } from '../types/cabinet';
 import { InteriorLayoutEditor } from './InteriorLayoutEditor';
 import { MaterialSampleSwatches } from './MaterialPicker';
+import {
+  FourSideOverlayGrid,
+  HandlePlacementEditor,
+  ZoneFrontsEditor,
+} from './ZoneFrontsEditor';
 
-export type InspectorTab = 'cabinet' | 'interior';
+export type InspectorTab = 'cabinet' | 'interior' | 'fronts';
 
 interface CarcassConfigFormProps {
   cabinet: CabinetConfig;
   carcassMaterial: MaterialItem;
+  frontMaterial?: MaterialItem;
   backMaterial: MaterialItem;
+  drawerMaterial?: MaterialItem;
   calculatedPanels: CalculatedPanel[];
   zones?: CalculatedZone[];
   hardwareProfile?: HardwareProfile;
@@ -71,7 +92,9 @@ interface CarcassConfigFormProps {
   onClearSelectedPanel?: () => void;
   onChange: (updated: CabinetConfig) => void;
   onOpenCarcassMaterialPicker: () => void;
+  onOpenFrontMaterialPicker?: () => void;
   onOpenBackMaterialPicker: () => void;
+  onOpenDrawerMaterialPicker?: () => void;
 }
 
 const EDGE_OPTIONS: EdgeBandingThicknessMm[] = [0, 0.4, 0.45, 1, 2];
@@ -98,6 +121,10 @@ const GRAIN_ROLES: Array<{ role: CabinetPartRole; label: string }> = [
   { role: 'zada', label: 'Záda' },
   { role: 'pricka', label: 'Příčky / přepážky' },
   { role: 'police', label: 'Police' },
+  { role: 'dvirka', label: 'Dvířka' },
+  { role: 'celo-zasuvky', label: 'Čela zásuvek' },
+  { role: 'dno-zasuvky', label: 'Dna zásuvek' },
+  { role: 'zada-zasuvky', label: 'Záda zásuvek' },
   { role: 'sokl', label: 'Sokl' },
 ];
 
@@ -115,7 +142,9 @@ const JOINT_LABELS: Array<{ id: CarcassJointId; label: string; topModeOnly?: Top
 export function CarcassConfigForm({
   cabinet,
   carcassMaterial,
+  frontMaterial,
   backMaterial,
+  drawerMaterial,
   calculatedPanels,
   zones = [],
   hardwareProfile,
@@ -129,7 +158,9 @@ export function CarcassConfigForm({
   onClearSelectedPanel,
   onChange,
   onOpenCarcassMaterialPicker,
+  onOpenFrontMaterialPicker,
   onOpenBackMaterialPicker,
+  onOpenDrawerMaterialPicker,
 }: CarcassConfigFormProps) {
   const [selectedEdgePanelKey, setSelectedEdgePanelKey] = useState<string>('bok-levy');
   const [forceCustomAbsCabId, setForceCustomAbsCabId] = useState<string | null>(null);
@@ -148,6 +179,8 @@ export function CarcassConfigForm({
 
   const resolvedProfile = hardwareProfile ?? DEFAULT_HARDWARE_PROFILES[0];
   const resolvedHardwareCatalog = hardwareCatalog ?? getDefaultHardwareCatalog();
+  const effectiveFrontMaterial = frontMaterial ?? carcassMaterial;
+  const effectiveDrawerMaterial = drawerMaterial ?? carcassMaterial;
   const interiorRoot = cabinet.interior ?? createEmptyInteriorZone();
   const effectiveSelectedZoneId = selectedZoneId ?? internalZoneId;
   const handleSelectZone = onSelectZone ?? setInternalZoneId;
@@ -155,6 +188,19 @@ export function CarcassConfigForm({
   const interiorBadgeCount =
     zones.reduce((acc, z) => acc + z.fixedShelfCount + z.adjustableShelfCount, 0) +
     Math.max(0, zones.length - 1);
+  const frontBadgeCount = (() => {
+    let count = 0;
+    const countZones = (node: LayoutNode) => {
+      if (node.kind === 'zone') {
+        if (node.front?.kind === 'doors') count += 1;
+        else if (node.front?.kind === 'drawers') count += node.front.items.length;
+        return;
+      }
+      for (const child of node.children) countZones(child);
+    };
+    countZones(interiorRoot);
+    return count;
+  })();
 
   const hasCustomAbsValues =
     cabinet.defaultEdgeBanding.frontMm !== DEFAULT_ABS_EDGES.frontMm ||
@@ -181,9 +227,20 @@ export function CarcassConfigForm({
     selectedEntry &&
       (selectedEntry.panel.role === 'pricka' || selectedEntry.panel.role === 'police'),
   );
+  const isSelectedFrontPanel = Boolean(
+    selectedEntry &&
+      (selectedEntry.panel.role === 'dvirka' ||
+        selectedEntry.panel.role === 'celo-zasuvky' ||
+        selectedEntry.panel.role === 'dno-zasuvky' ||
+        selectedEntry.panel.role === 'zada-zasuvky'),
+  );
   const selectedInteriorOwner =
     selectedEntry && isSelectedInteriorPanel
       ? resolveInteriorPanelOwner(interiorRoot, selectedEntry.key)
+      : null;
+  const selectedFrontOwner =
+    selectedEntry && isSelectedFrontPanel
+      ? resolveFrontPanelOwner(interiorRoot, selectedEntry.key)
       : null;
   const selectedShelfZoneNodeRaw =
     selectedInteriorOwner?.kind === 'shelf'
@@ -338,10 +395,10 @@ export function CarcassConfigForm({
 
   return (
     <div className="text-xs">
-      {/* Top inspector tabs separating Cabinet parameters from Interior Layout */}
+      {/* Top inspector tabs separating Cabinet parameters, Interior Layout, and Fronts */}
       <div className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 px-2.5 py-2 backdrop-blur-xs">
         <div
-          className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-white p-0.5"
+          className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-white p-0.5"
           role="tablist"
           aria-label="Sekce parametrů skříňky"
         >
@@ -350,7 +407,7 @@ export function CarcassConfigForm({
             role="tab"
             aria-selected={!selectedEntry && activeTab === 'cabinet'}
             onClick={() => setActiveTab('cabinet')}
-            className={`rounded-md px-2 py-1 text-xs font-semibold transition ${
+            className={`rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${
               !selectedEntry && activeTab === 'cabinet'
                 ? 'bg-emerald-700 text-white shadow-2xs'
                 : 'text-slate-700 hover:bg-slate-100'
@@ -363,7 +420,7 @@ export function CarcassConfigForm({
             role="tab"
             aria-selected={!selectedEntry && activeTab === 'interior'}
             onClick={() => setActiveTab('interior')}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${
               !selectedEntry && activeTab === 'interior'
                 ? 'bg-emerald-700 text-white shadow-2xs'
                 : 'text-slate-700 hover:bg-slate-100'
@@ -379,6 +436,30 @@ export function CarcassConfigForm({
                 }`}
               >
                 {interiorBadgeCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!selectedEntry && activeTab === 'fronts'}
+            onClick={() => setActiveTab('fronts')}
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-semibold transition ${
+              !selectedEntry && activeTab === 'fronts'
+                ? 'bg-emerald-700 text-white shadow-2xs'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <span>Dvířka a zásuvky</span>
+            {frontBadgeCount > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                  !selectedEntry && activeTab === 'fronts'
+                    ? 'bg-emerald-900/40 text-white'
+                    : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {frontBadgeCount}
               </span>
             )}
           </button>
@@ -425,12 +506,12 @@ export function CarcassConfigForm({
               <select
                 id="selected-panel-grain"
                 value={
-                  isSelectedInteriorPanel
+                  isSelectedInteriorPanel || isSelectedFrontPanel
                     ? (cabinet.panelKeyGrainOverrides?.[selectedEntry.key] ?? 'DEFAULT')
                     : (cabinet.panelGrainOverrides[selectedEntry.panel.role] ?? 'DEFAULT')
                 }
                 onChange={(e) => {
-                  if (isSelectedInteriorPanel) {
+                  if (isSelectedInteriorPanel || isSelectedFrontPanel) {
                     const nextKeyOverrides = { ...(cabinet.panelKeyGrainOverrides ?? {}) };
                     if (e.target.value === 'DEFAULT') {
                       delete nextKeyOverrides[selectedEntry.key];
@@ -1393,6 +1474,388 @@ export function CarcassConfigForm({
             </div>
           )}
 
+          {/* Front door controls inside contextual Vybraný dílec card */}
+          {selectedFrontOwner?.kind === 'doors' && (() => {
+            const baseDoorKey = selectedFrontOwner.panelKey.replace(/-(leva|prava)$/, '');
+            const switchDoorCount = (count: 1 | 2) => {
+              const isDouble = selectedFrontOwner.doorConfig.openingSide === 'dvoukřídlá';
+              if (count === 1 && !isDouble) return;
+              if (count === 2 && isDouble) return;
+              const nextSide: DoorOpeningSide = count === 2 ? 'dvoukřídlá' : 'levá';
+              onChange({
+                ...cabinet,
+                interior: updateZoneDoorConfig(
+                  interiorRoot,
+                  selectedFrontOwner.zoneId,
+                  { openingSide: nextSide },
+                ),
+              });
+              onSelectPanel?.(
+                count === 2
+                  ? `${cabinet.id}:${baseDoorKey}-leva`
+                  : `${cabinet.id}:${baseDoorKey}`,
+              );
+            };
+
+            return (
+              <div className="mt-2.5 space-y-2 border-t border-emerald-200/80 pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-800">Nastavení dvířek</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectZone(selectedFrontOwner.zoneId);
+                      onClearSelectedPanel?.();
+                      setActiveTab('fronts');
+                    }}
+                    className="rounded border border-emerald-300 bg-white px-2 py-0.5 text-[10px] font-medium text-emerald-900 hover:bg-emerald-100"
+                  >
+                    Otevřít zónu
+                  </button>
+                </div>
+
+                <div>
+                  <span className="block text-[10px] text-slate-600">Počet dvířek v zóně</span>
+                  <div
+                    className="mt-0.5 grid grid-cols-2 gap-1 rounded border border-slate-300 bg-white p-0.5"
+                    role="group"
+                    aria-label="Počet dvířek dílce"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={selectedFrontOwner.doorConfig.openingSide !== 'dvoukřídlá'}
+                      onClick={() => switchDoorCount(1)}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                        selectedFrontOwner.doorConfig.openingSide !== 'dvoukřídlá'
+                          ? 'bg-emerald-700 text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      1 dvířka
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={selectedFrontOwner.doorConfig.openingSide === 'dvoukřídlá'}
+                      onClick={() => switchDoorCount(2)}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                        selectedFrontOwner.doorConfig.openingSide === 'dvoukřídlá'
+                          ? 'bg-emerald-700 text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      2 dvířka (dvoukřídlá)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {selectedFrontOwner.doorConfig.openingSide !== 'dvoukřídlá' ? (
+                    <div>
+                      <label
+                        className="block text-[10px] text-slate-600"
+                        htmlFor="selected-door-opening"
+                      >
+                        Otevírání
+                      </label>
+                      <select
+                        id="selected-door-opening"
+                        value={selectedFrontOwner.doorConfig.openingSide}
+                        onChange={(e) =>
+                          onChange({
+                            ...cabinet,
+                            interior: updateZoneDoorConfig(
+                              interiorRoot,
+                              selectedFrontOwner.zoneId,
+                              { openingSide: e.target.value as DoorOpeningSide },
+                            ),
+                          })
+                        }
+                        className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px]"
+                      >
+                        <option value="levá">Levá</option>
+                        <option value="pravá">Pravá</option>
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <span className="block text-[10px] text-slate-600">Otevírání</span>
+                      <div className="mt-0.5 rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-700">
+                        Dvoukřídlá
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      className="block text-[10px] text-slate-600"
+                      htmlFor="selected-door-gap"
+                    >
+                      Spára (mm)
+                    </label>
+                    <input
+                      id="selected-door-gap"
+                      type="number"
+                      min={0}
+                      max={10}
+                      step={0.5}
+                      value={selectedFrontOwner.doorConfig.gapMm ?? DEFAULT_FRONT_GAP_MM}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (Number.isFinite(val) && val >= 0) {
+                          onChange({
+                            ...cabinet,
+                            interior: updateZoneDoorConfig(
+                              interiorRoot,
+                              selectedFrontOwner.zoneId,
+                              { gapMm: val },
+                            ),
+                          });
+                        }
+                      }}
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <FourSideOverlayGrid
+                  idPrefix="selected-door"
+                  overlays={selectedFrontOwner.doorConfig.overlays}
+                  zone={zones.find((z) => z.id === selectedFrontOwner.zoneId)}
+                  onChange={(nextOverlays) =>
+                    onChange({
+                      ...cabinet,
+                      interior: updateZoneDoorConfig(interiorRoot, selectedFrontOwner.zoneId, {
+                        overlays: nextOverlays,
+                      }),
+                    })
+                  }
+                />
+
+                <HandlePlacementEditor
+                  idPrefix="selected-door-handle"
+                  label="Úchytka dvířek"
+                  value={selectedFrontOwner.doorConfig.handle}
+                  defaultOrientation="svisle"
+                  defaultPosition="horni-roh"
+                  hardwareCatalog={resolvedHardwareCatalog}
+                  onChange={(nextHandle) =>
+                    onChange({
+                      ...cabinet,
+                      interior: updateZoneDoorConfig(interiorRoot, selectedFrontOwner.zoneId, {
+                        handle: nextHandle,
+                      }),
+                    })
+                  }
+                />
+              </div>
+            );
+          })()}
+
+          {/* Front/box drawer controls inside contextual Vybraný dílec card */}
+          {selectedFrontOwner?.kind === 'drawer' && (() => {
+            const ownerZoneCalc = zones.find((z) => z.id === selectedFrontOwner.zoneId);
+            const isInset =
+              selectedFrontOwner.drawersConfig.overlays.left === 'vložená' &&
+              selectedFrontOwner.drawersConfig.overlays.right === 'vložená';
+            const availDepth = ownerZoneCalc
+              ? isInset
+                ? Math.round(
+                    ownerZoneCalc.clearDepthMm -
+                      effectiveFrontMaterial.thicknessMm -
+                      DEFAULT_FRONT_BUFFER_Z_MM,
+                  )
+                : Math.round(ownerZoneCalc.clearDepthMm)
+              : 500;
+            const sideHeights = getAvailableDrawerSideHeights(
+              selectedFrontOwner.drawersConfig.system,
+              resolvedHardwareCatalog,
+            );
+            const lengths = getAvailableDrawerLengths(
+              selectedFrontOwner.drawersConfig.system,
+              selectedFrontOwner.drawerItem.sideHeightMm,
+              resolvedHardwareCatalog,
+            );
+            const matchedSlide = selectBestDrawerSlide({
+              system: selectedFrontOwner.drawersConfig.system,
+              sideHeightMm: selectedFrontOwner.drawerItem.sideHeightMm,
+              availableDepthMm: availDepth,
+              nominalLengthMm: selectedFrontOwner.drawerItem.nominalLengthMm,
+              slideCode: selectedFrontOwner.drawerItem.slideCode,
+              hardwareCatalog: resolvedHardwareCatalog,
+            });
+
+            return (
+              <div className="mt-2.5 space-y-2 border-t border-emerald-200/80 pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-800">
+                    Zásuvka #{selectedFrontOwner.drawerIndex + 1} (
+                    {selectedFrontOwner.drawersConfig.system === 'strongbox'
+                      ? 'StrongBox'
+                      : 'Výsuv kolečkový Strong'}
+                    )
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSelectZone(selectedFrontOwner.zoneId);
+                        onClearSelectedPanel?.();
+                        setActiveTab('fronts');
+                      }}
+                      className="rounded border border-emerald-300 bg-white px-2 py-0.5 text-[10px] font-medium text-emerald-900 hover:bg-emerald-100"
+                    >
+                      Otevřít zónu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChange({
+                          ...cabinet,
+                          interior:
+                            selectedFrontOwner.drawersConfig.items.length <= 1
+                              ? setZoneFront(interiorRoot, selectedFrontOwner.zoneId, undefined)
+                              : removeDrawerFromZone(
+                                  interiorRoot,
+                                  selectedFrontOwner.zoneId,
+                                  selectedFrontOwner.drawerItem.id,
+                                ),
+                        });
+                        onClearSelectedPanel?.();
+                      }}
+                      className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700 hover:bg-rose-100"
+                    >
+                      Smazat zásuvku
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label
+                      className="block text-[10px] text-slate-600"
+                      htmlFor="selected-drawer-side-h"
+                    >
+                      Bočnice H (mm)
+                    </label>
+                    <select
+                      id="selected-drawer-side-h"
+                      value={selectedFrontOwner.drawerItem.sideHeightMm}
+                      onChange={(e) =>
+                        onChange({
+                          ...cabinet,
+                          interior: updateDrawerInZone(
+                            interiorRoot,
+                            selectedFrontOwner.zoneId,
+                            selectedFrontOwner.drawerItem.id,
+                            {
+                              sideHeightMm: Number(e.target.value) as DrawerSideHeightMm,
+                              slideCode: undefined,
+                            },
+                          ),
+                        })
+                      }
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] tabular-nums"
+                    >
+                      {sideHeights.map((h) => (
+                        <option key={h} value={h}>
+                          {h} mm
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      className="block text-[10px] text-slate-600"
+                      htmlFor="selected-drawer-nl"
+                    >
+                      Výsuv NL (mm)
+                    </label>
+                    <select
+                      id="selected-drawer-nl"
+                      value={
+                        selectedFrontOwner.drawerItem.nominalLengthMm
+                          ? String(selectedFrontOwner.drawerItem.nominalLengthMm)
+                          : 'AUTO'
+                      }
+                      onChange={(e) =>
+                        onChange({
+                          ...cabinet,
+                          interior: updateDrawerInZone(
+                            interiorRoot,
+                            selectedFrontOwner.zoneId,
+                            selectedFrontOwner.drawerItem.id,
+                            {
+                              nominalLengthMm:
+                                e.target.value === 'AUTO' ? undefined : Number(e.target.value),
+                              slideCode: undefined,
+                            },
+                          ),
+                        })
+                      }
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] tabular-nums"
+                    >
+                      <option value="AUTO">Automaticky</option>
+                      {lengths.map((len) => (
+                        <option key={len} value={String(len)}>
+                          {len} mm
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {matchedSlide && (
+                  <div className="rounded bg-white px-2 py-1 text-[10px] font-medium text-emerald-900">
+                    Zvolený výsuv: {matchedSlide.code} (NL {matchedSlide.lengthMm} mm)
+                  </div>
+                )}
+
+                {selectedFrontOwner.partRole === 'celo-zasuvky' && (
+                  <>
+                    <FourSideOverlayGrid
+                      idPrefix="selected-drawer"
+                      overlays={selectedFrontOwner.drawersConfig.overlays}
+                      zone={ownerZoneCalc}
+                      onChange={(nextOverlays) =>
+                        onChange({
+                          ...cabinet,
+                          interior: updateZoneDrawersConfig(
+                            interiorRoot,
+                            selectedFrontOwner.zoneId,
+                            { overlays: nextOverlays },
+                          ),
+                        })
+                      }
+                    />
+                    <HandlePlacementEditor
+                      idPrefix="selected-drawer-handle"
+                      label="Úchytka čela zásuvky"
+                      value={
+                        selectedFrontOwner.drawerItem.handle ??
+                        selectedFrontOwner.drawersConfig.handle
+                      }
+                      defaultOrientation="vodorovne"
+                      defaultPosition="stred"
+                      hardwareCatalog={resolvedHardwareCatalog}
+                      onChange={(nextHandle) =>
+                        onChange({
+                          ...cabinet,
+                          interior: updateDrawerInZone(
+                            interiorRoot,
+                            selectedFrontOwner.zoneId,
+                            selectedFrontOwner.drawerItem.id,
+                            { handle: nextHandle },
+                          ),
+                        })
+                      }
+                    />
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Per-part ABS edges directly editable */}
           <div className="mt-2.5 border-t border-emerald-200/80 pt-2">
             <div className="flex items-center justify-between">
@@ -1467,6 +1930,54 @@ export function CarcassConfigForm({
                   Změnit materiál zad dílce
                 </button>
               </div>
+            ) : selectedEntry.panel.role === 'dvirka' ||
+              selectedEntry.panel.role === 'celo-zasuvky' ? (
+              <div className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase text-slate-500">
+                      Materiál dvířek a čel
+                    </div>
+                    <div className="font-semibold text-slate-900">
+                      {effectiveFrontMaterial.name}
+                    </div>
+                  </div>
+                  <MaterialSampleSwatches material={effectiveFrontMaterial} size="sm" />
+                </div>
+                {onOpenFrontMaterialPicker && (
+                  <button
+                    type="button"
+                    onClick={onOpenFrontMaterialPicker}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    Změnit materiál dvířek a čel
+                  </button>
+                )}
+              </div>
+            ) : selectedEntry.panel.role === 'dno-zasuvky' ||
+              selectedEntry.panel.role === 'zada-zasuvky' ? (
+              <div className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase text-slate-500">
+                      Materiál zásuvek (16 mm)
+                    </div>
+                    <div className="font-semibold text-slate-900">
+                      {effectiveDrawerMaterial.name}
+                    </div>
+                  </div>
+                  <MaterialSampleSwatches material={effectiveDrawerMaterial} size="sm" />
+                </div>
+                {onOpenDrawerMaterialPicker && (
+                  <button
+                    type="button"
+                    onClick={onOpenDrawerMaterialPicker}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    Změnit materiál zásuvek
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
@@ -1503,7 +2014,27 @@ export function CarcassConfigForm({
         selectedZoneId={effectiveSelectedZoneId}
         onSelectZone={handleSelectZone}
         onSelectPanel={onSelectPanel}
+        onEditZoneFronts={(zId) => {
+          handleSelectZone(zId);
+          setActiveTab('fronts');
+        }}
         onChangeInterior={(nextInterior) => onChange({ ...cabinet, interior: nextInterior })}
+      />
+      ) : activeTab === 'fronts' ? (
+      <ZoneFrontsEditor
+        cabinet={cabinet}
+        zones={zones}
+        carcassThicknessMm={carcassMaterial.thicknessMm}
+        frontMaterial={effectiveFrontMaterial}
+        drawerMaterial={effectiveDrawerMaterial}
+        hardwareProfile={resolvedProfile}
+        hardwareCatalog={resolvedHardwareCatalog}
+        selectedZoneId={effectiveSelectedZoneId}
+        onSelectZone={handleSelectZone}
+        onSelectPanel={onSelectPanel}
+        onChangeInterior={(nextInterior) => onChange({ ...cabinet, interior: nextInterior })}
+        onOpenFrontMaterialPicker={() => onOpenFrontMaterialPicker?.()}
+        onOpenDrawerMaterialPicker={() => onOpenDrawerMaterialPicker?.()}
       />
       ) : (
       <>
@@ -1589,7 +2120,9 @@ export function CarcassConfigForm({
 
       {/* 2. Materiály */}
       <section className="rounded-lg border border-slate-200 bg-white p-3">
-        <h3 className="text-sm font-semibold text-slate-900">Materiál korpusu a zad</h3>
+        <h3 className="text-sm font-semibold text-slate-900">
+          Materiál korpusu, dvířek, zásuvek a zad
+        </h3>
         <div className="mt-2.5 grid grid-cols-1 gap-2.5">
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <div className="text-[11px] font-medium uppercase text-slate-500">Korpus (boky, dno, půda)</div>
@@ -1617,6 +2150,74 @@ export function CarcassConfigForm({
             >
               Změnit materiál korpusu
             </button>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div className="text-[11px] font-medium uppercase text-slate-500">
+              Materiál dvířek a čel
+            </div>
+            <div className="mt-1.5 flex items-start justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-slate-900">
+                  {effectiveFrontMaterial.name}
+                </div>
+                <div className="mt-0.5 text-slate-600">
+                  {effectiveFrontMaterial.category} · tl. {effectiveFrontMaterial.thicknessMm} mm ·{' '}
+                  {effectiveFrontMaterial.priceExclVat} Kč/{effectiveFrontMaterial.unit}
+                  {!effectiveFrontMaterial.available && (
+                    <span className="ml-1.5 rounded bg-rose-100 px-1.5 py-0.5 font-semibold text-rose-800">
+                      NEDOSTUPNÉ
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="shrink-0">
+                <MaterialSampleSwatches material={effectiveFrontMaterial} size="sm" />
+              </div>
+            </div>
+            {onOpenFrontMaterialPicker && (
+              <button
+                type="button"
+                onClick={onOpenFrontMaterialPicker}
+                className="mt-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-100"
+              >
+                Změnit materiál dvířek a čel
+              </button>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div className="text-[11px] font-medium uppercase text-slate-500">
+              Materiál zásuvek (16 mm)
+            </div>
+            <div className="mt-1.5 flex items-start justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-slate-900">
+                  {effectiveDrawerMaterial.name}
+                </div>
+                <div className="mt-0.5 text-slate-600">
+                  {effectiveDrawerMaterial.category} · tl. {effectiveDrawerMaterial.thicknessMm} mm ·{' '}
+                  {effectiveDrawerMaterial.priceExclVat} Kč/{effectiveDrawerMaterial.unit}
+                  {!effectiveDrawerMaterial.available && (
+                    <span className="ml-1.5 rounded bg-rose-100 px-1.5 py-0.5 font-semibold text-rose-800">
+                      NEDOSTUPNÉ
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="shrink-0">
+                <MaterialSampleSwatches material={effectiveDrawerMaterial} size="sm" />
+              </div>
+            </div>
+            {onOpenDrawerMaterialPicker && (
+              <button
+                type="button"
+                onClick={onOpenDrawerMaterialPicker}
+                className="mt-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-100"
+              >
+                Změnit materiál zásuvek
+              </button>
+            )}
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">

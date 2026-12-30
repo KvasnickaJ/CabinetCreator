@@ -50,9 +50,10 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('cabinet');
   const [selectedPanelId, setSelectedPanelId] = useState<string>('');
   const [selectedZoneId, setSelectedZoneId] = useState<string>('zone-root');
-  const [materialPickerTarget, setMaterialPickerTarget] = useState<'carcass' | 'back' | null>(
-    null,
-  );
+  const [materialPickerTarget, setMaterialPickerTarget] = useState<
+    'carcass' | 'front' | 'back' | 'drawer' | null
+  >(null);
+  const [hideFronts, setHideFronts] = useState(false);
   const [isHardwareModalOpen, setIsHardwareModalOpen] = useState(false);
   const [importStatus, setImportStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null,
@@ -258,12 +259,25 @@ export default function App() {
       handleUpdateCabinet({
         ...activeCabinet,
         carcassMaterialId: material.id,
-        frontMaterialId: material.id,
+        frontMaterialId:
+          activeCabinet.frontMaterialId === activeCabinet.carcassMaterialId
+            ? material.id
+            : activeCabinet.frontMaterialId,
         back: {
           ...activeCabinet.back,
           rabbetWidthMm,
           rabbetDepthMm,
         },
+      });
+    } else if (materialPickerTarget === 'front') {
+      handleUpdateCabinet({
+        ...activeCabinet,
+        frontMaterialId: material.id,
+      });
+    } else if (materialPickerTarget === 'drawer') {
+      handleUpdateCabinet({
+        ...activeCabinet,
+        drawerMaterialId: material.id,
       });
     } else if (materialPickerTarget === 'back') {
       const { rabbetWidthMm, rabbetDepthMm } = computeAutoRabbetDimensions(
@@ -601,6 +615,21 @@ export default function App() {
                     })}
                   </div>
                 )}
+
+                {canvasMode !== 'cnc' && (
+                  <button
+                    type="button"
+                    aria-pressed={hideFronts}
+                    onClick={() => setHideFronts((prev) => !prev)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                      hideFronts
+                        ? 'border-amber-400 bg-amber-100 text-amber-950'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Skrýt dvířka a čela
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -631,8 +660,9 @@ export default function App() {
                     onSelectZone={(zoneId) => {
                       setSelectedZoneId(zoneId);
                       setSelectedPanelId('');
-                      setInspectorTab('interior');
+                      setInspectorTab((prev) => (prev === 'fronts' ? 'fronts' : 'interior'));
                     }}
+                    hideFronts={hideFronts}
                     viewMode={overviewMode}
                     onViewModeChange={setOverviewMode}
                   />
@@ -641,6 +671,7 @@ export default function App() {
                     cabinets={calculation.cabinets}
                     placements={cabinetPlacements}
                     selectedCabinetId={activeCabinet.id}
+                    hideFronts={hideFronts}
                     onSelectCabinet={(cabId) => {
                       setWorkspace((prev) => ({ ...prev, selectedCabinetId: cabId }));
                       setSelectedPanelId('');
@@ -681,7 +712,9 @@ export default function App() {
                   <CarcassConfigForm
                     cabinet={activeCabinet}
                     carcassMaterial={activeCabinetCalc.carcassMaterial}
+                    frontMaterial={activeCabinetCalc.frontMaterial}
                     backMaterial={activeCabinetCalc.backMaterial}
+                    drawerMaterial={activeCabinetCalc.drawerMaterial}
                     calculatedPanels={activeCabinetCalc.panels}
                     zones={activeCabinetCalc.zones}
                     hardwareProfile={activeCabinetCalc.hardwareProfile}
@@ -701,7 +734,9 @@ export default function App() {
                     onClearSelectedPanel={() => setSelectedPanelId('')}
                     onChange={handleUpdateCabinet}
                     onOpenCarcassMaterialPicker={() => setMaterialPickerTarget('carcass')}
+                    onOpenFrontMaterialPicker={() => setMaterialPickerTarget('front')}
                     onOpenBackMaterialPicker={() => setMaterialPickerTarget('back')}
+                    onOpenDrawerMaterialPicker={() => setMaterialPickerTarget('drawer')}
                   />
                 </aside>
               )}
@@ -741,14 +776,23 @@ export default function App() {
         title={
           materialPickerTarget === 'back'
             ? 'Výběr materiálu zad skříňky'
-            : 'Výběr materiálu korpusu'
+            : materialPickerTarget === 'front'
+              ? 'Výběr materiálu dvířek a čel'
+              : materialPickerTarget === 'drawer'
+                ? 'Výběr materiálu zásuvek (16 mm)'
+                : 'Výběr materiálu korpusu'
         }
         materials={materials}
         selectedMaterialId={
           materialPickerTarget === 'back'
             ? activeCabinetCalc.backMaterial.id
-            : activeCabinetCalc.carcassMaterial.id
+            : materialPickerTarget === 'front'
+              ? activeCabinetCalc.frontMaterial.id
+              : materialPickerTarget === 'drawer'
+                ? activeCabinetCalc.drawerMaterial.id
+                : activeCabinetCalc.carcassMaterial.id
         }
+        initialThicknessFilter={materialPickerTarget === 'drawer' ? 16 : 'ALL'}
         onSelect={handleSelectMaterial}
         onClose={() => setMaterialPickerTarget(null)}
       />

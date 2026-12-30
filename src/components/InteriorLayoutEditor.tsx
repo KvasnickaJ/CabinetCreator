@@ -119,7 +119,19 @@ interface InteriorLayoutEditorProps {
   selectedZoneId: string;
   onSelectZone: (zoneId: string) => void;
   onSelectPanel?: (panelId: string) => void;
+  onEditZoneFronts?: (zoneId: string) => void;
   onChangeInterior: (nextInterior: LayoutNode) => void;
+}
+
+function getZoneFrontShortBadge(zoneNode: LayoutZoneNode | null): string {
+  const front = zoneNode?.front;
+  if (!front) return 'Bez čela';
+  if (front.kind === 'doors') {
+    return front.openingSide === 'dvoukřídlá'
+      ? 'Dvoukřídlá dvířka'
+      : `Dvířka (${front.openingSide})`;
+  }
+  return `Zásuvky (${front.items.length}×)`;
 }
 
 export function InteriorLayoutEditor({
@@ -131,6 +143,7 @@ export function InteriorLayoutEditor({
   selectedZoneId,
   onSelectZone,
   onSelectPanel,
+  onEditZoneFronts,
   onChangeInterior,
 }: InteriorLayoutEditorProps) {
   const root: LayoutNode = useMemo(
@@ -439,6 +452,9 @@ export function InteriorLayoutEditor({
             <div className="mt-2 flex flex-wrap gap-1" role="group" aria-label="Seznam zón">
               {zones.map((zone, idx) => {
                 const active = activeZoneCalc?.id === zone.id;
+                const zNodeRaw = findLayoutNodeById(root, zone.id);
+                const zNode = zNodeRaw && zNodeRaw.kind === 'zone' ? zNodeRaw : null;
+                const hasFront = Boolean(zNode?.front);
                 return (
                   <button
                     key={zone.id}
@@ -452,6 +468,17 @@ export function InteriorLayoutEditor({
                     }`}
                   >
                     Z{idx + 1} · {Math.round(zone.clearWidthMm)}×{Math.round(zone.clearHeightMm)}
+                    {hasFront && (
+                      <span
+                        className={`ml-1 rounded px-1 text-[9px] ${
+                          active
+                            ? 'bg-emerald-900/40 text-white'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {getZoneFrontShortBadge(zNode)}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -474,6 +501,26 @@ export function InteriorLayoutEditor({
                 {Math.round(activeZoneCalc.clearHeightMm)} ×{' '}
                 {Math.round(activeZoneCalc.clearDepthMm)} mm
               </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  activeZoneNode.front
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-200/80 text-slate-600'
+                }`}
+              >
+                {getZoneFrontShortBadge(activeZoneNode)}
+              </span>
+              {onEditZoneFronts && (
+                <button
+                  type="button"
+                  onClick={() => onEditZoneFronts(activeZoneCalc.id)}
+                  className="rounded border border-emerald-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-50"
+                >
+                  Upravit čelo
+                </button>
+              )}
             </div>
           </div>
 

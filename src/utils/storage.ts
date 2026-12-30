@@ -10,7 +10,15 @@ import { createEmptyInteriorZone, getDefaultMaterialsCatalog } from '../engine';
 import type {
   CabinetConfig,
   CncFace,
+  DoorMountType,
+  DoorOpeningSide,
   DowelMode,
+  DrawerSideHeightMm,
+  DrawerSystemKind,
+  FourSideOverlay,
+  HandleOrientation,
+  HandlePlacement,
+  HandlePositionPreset,
   HardwareItem,
   HardwareProfile,
   InteriorJointOverride,
@@ -28,12 +36,17 @@ import type {
   SplitSizingMode,
   System32Config,
   System32RangeMode,
+  ZoneDoorConfig,
+  ZoneDrawerItem,
+  ZoneDrawersConfig,
+  ZoneFrontConfig,
   ZoneShelfItem,
 } from '../types/cabinet';
 
 export const WORKSPACE_STORAGE_KEY = 'cabinet-configurator:workspace:v2';
 export const DEFAULT_CARCASS_MATERIAL_ID = 33; // DTDL 18 Egger W960 SM Bílá
 export const DEFAULT_BACK_MATERIAL_ID = 463; // HDF 3 Kronospan LAK 101 PE Bílá
+export const DEFAULT_DRAWER_MATERIAL_ID = 32; // DTDL 16 Egger W960 SM Bílá
 
 export type CabinetRotationDeg = 0 | 90 | 180 | 270;
 
@@ -546,7 +559,14 @@ export function mergeHardwareProfiles(customProfiles?: HardwareProfile[]): Hardw
     for (const profile of customProfiles) {
       if (profile && typeof profile.id === 'string' && profile.id.trim().length > 0) {
         const base = getHardwareProfileById(profile.id);
-        byId.set(profile.id, { ...base, ...profile });
+        byId.set(profile.id, {
+          ...base,
+          ...profile,
+          strongBoxBackHeightsMm: {
+            ...base.strongBoxBackHeightsMm,
+            ...(profile.strongBoxBackHeightsMm ?? {}),
+          },
+        });
       }
     }
   }
@@ -587,6 +607,200 @@ function isValidDowelMode(value: unknown): value is DowelMode {
 
 function isValidCamHousingFace(value: unknown): value is 'auto' | CncFace {
   return value === 'auto' || value === 'Horní' || value === 'Spodní';
+}
+
+function isValidDoorMountType(value: unknown): value is DoorMountType {
+  return value === 'naložená' || value === 'polonaložená' || value === 'vložená';
+}
+
+function isValidDoorOpeningSide(value: unknown): value is DoorOpeningSide {
+  return value === 'levá' || value === 'pravá' || value === 'dvoukřídlá';
+}
+
+function isValidHandleOrientation(value: unknown): value is HandleOrientation {
+  return value === 'svisle' || value === 'vodorovne';
+}
+
+function isValidHandlePositionPreset(value: unknown): value is HandlePositionPreset {
+  return (
+    value === 'horni-roh' ||
+    value === 'dolni-roh' ||
+    value === 'stred-hrany' ||
+    value === 'stred'
+  );
+}
+
+function isValidDrawerSystemKind(value: unknown): value is DrawerSystemKind {
+  return value === 'strongbox' || value === 'strongroll';
+}
+
+function isValidDrawerSideHeight(value: unknown): value is DrawerSideHeightMm {
+  return (
+    value === 54 ||
+    value === 86 ||
+    value === 118 ||
+    value === 140 ||
+    value === 150 ||
+    value === 204
+  );
+}
+
+function normalizeFourSideOverlay(raw: unknown): FourSideOverlay {
+  const rec = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    top: isValidDoorMountType(rec.top) ? rec.top : 'naložená',
+    bottom: isValidDoorMountType(rec.bottom) ? rec.bottom : 'naložená',
+    left: isValidDoorMountType(rec.left) ? rec.left : 'naložená',
+    right: isValidDoorMountType(rec.right) ? rec.right : 'naložená',
+  };
+}
+
+function normalizeHandlePlacement(raw: unknown): HandlePlacement | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rec = raw as Record<string, unknown>;
+  const handleCode =
+    rec.handleCode === null
+      ? null
+      : typeof rec.handleCode === 'string' && rec.handleCode.trim().length > 0
+        ? rec.handleCode
+        : undefined;
+  if (handleCode === undefined) return undefined;
+
+  const out: HandlePlacement = { handleCode };
+  if (isValidHandleOrientation(rec.orientation)) out.orientation = rec.orientation;
+  if (isValidHandlePositionPreset(rec.position)) out.position = rec.position;
+  if (
+    typeof rec.edgeOffsetXMm === 'number' &&
+    Number.isFinite(rec.edgeOffsetXMm) &&
+    rec.edgeOffsetXMm >= 0
+  ) {
+    out.edgeOffsetXMm = rec.edgeOffsetXMm;
+  }
+  if (
+    typeof rec.edgeOffsetYMm === 'number' &&
+    Number.isFinite(rec.edgeOffsetYMm) &&
+    rec.edgeOffsetYMm >= 0
+  ) {
+    out.edgeOffsetYMm = rec.edgeOffsetYMm;
+  }
+  return out;
+}
+
+function normalizeZoneDrawerItem(
+  raw: unknown,
+  idx: number,
+  zoneId: string,
+  system: DrawerSystemKind,
+): ZoneDrawerItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const id =
+    typeof rec.id === 'string' && rec.id.trim().length > 0
+      ? rec.id
+      : `${zoneId}-drawer-${idx + 1}`;
+  const heightValue =
+    typeof rec.heightValue === 'number' && Number.isFinite(rec.heightValue) && rec.heightValue > 0
+      ? rec.heightValue
+      : 1;
+  const fallbackSideH: DrawerSideHeightMm = system === 'strongbox' ? 140 : 118;
+  const sideHeightMm: DrawerSideHeightMm = isValidDrawerSideHeight(rec.sideHeightMm)
+    ? rec.sideHeightMm
+    : fallbackSideH;
+
+  const item: ZoneDrawerItem = {
+    id,
+    heightValue,
+    sideHeightMm,
+  };
+  if (
+    typeof rec.nominalLengthMm === 'number' &&
+    Number.isFinite(rec.nominalLengthMm) &&
+    rec.nominalLengthMm > 0
+  ) {
+    item.nominalLengthMm = rec.nominalLengthMm;
+  }
+  if (typeof rec.slideCode === 'string' && rec.slideCode.trim().length > 0) {
+    item.slideCode = rec.slideCode;
+  }
+  const handle = normalizeHandlePlacement(rec.handle);
+  if (handle) item.handle = handle;
+  if (typeof rec.label === 'string' && rec.label.trim().length > 0) {
+    item.label = rec.label;
+  }
+  return item;
+}
+
+function normalizeZoneFrontConfig(raw: unknown, zoneId: string): ZoneFrontConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rec = raw as Record<string, unknown>;
+
+  if (rec.kind === 'doors') {
+    const out: ZoneDoorConfig = {
+      kind: 'doors',
+      openingSide: isValidDoorOpeningSide(rec.openingSide) ? rec.openingSide : 'levá',
+      overlays: normalizeFourSideOverlay(rec.overlays),
+    };
+    if (typeof rec.gapMm === 'number' && Number.isFinite(rec.gapMm) && rec.gapMm >= 0) {
+      out.gapMm = rec.gapMm;
+    }
+    if (typeof rec.hingeCode === 'string' && rec.hingeCode.trim().length > 0) {
+      out.hingeCode = rec.hingeCode;
+    }
+    if (typeof rec.mountingPlateCode === 'string' && rec.mountingPlateCode.trim().length > 0) {
+      out.mountingPlateCode = rec.mountingPlateCode;
+    }
+    if (typeof rec.hingeCount === 'number' && Number.isFinite(rec.hingeCount) && rec.hingeCount >= 2) {
+      out.hingeCount = Math.round(rec.hingeCount);
+    }
+    if (typeof rec.includeHingeCaps === 'boolean') {
+      out.includeHingeCaps = rec.includeHingeCaps;
+    }
+    const handle = normalizeHandlePlacement(rec.handle);
+    if (handle) out.handle = handle;
+    if (typeof rec.materialId === 'number' && Number.isFinite(rec.materialId) && rec.materialId > 0) {
+      out.materialId = rec.materialId;
+    }
+    return out;
+  }
+
+  if (rec.kind === 'drawers') {
+    const system: DrawerSystemKind = isValidDrawerSystemKind(rec.system) ? rec.system : 'strongbox';
+    const rawItems = Array.isArray(rec.items) ? rec.items : [];
+    const items = rawItems
+      .map((item, idx) => normalizeZoneDrawerItem(item, idx, zoneId, system))
+      .filter((item): item is ZoneDrawerItem => item !== null);
+    const out: ZoneDrawersConfig = {
+      kind: 'drawers',
+      system,
+      overlays: normalizeFourSideOverlay(rec.overlays),
+      items,
+    };
+    if (typeof rec.gapMm === 'number' && Number.isFinite(rec.gapMm) && rec.gapMm >= 0) {
+      out.gapMm = rec.gapMm;
+    }
+    if (isValidSplitSizingMode(rec.sizingMode)) {
+      out.sizingMode = rec.sizingMode;
+    }
+    const handle = normalizeHandlePlacement(rec.handle);
+    if (handle) out.handle = handle;
+    if (
+      typeof rec.frontMaterialId === 'number' &&
+      Number.isFinite(rec.frontMaterialId) &&
+      rec.frontMaterialId > 0
+    ) {
+      out.frontMaterialId = rec.frontMaterialId;
+    }
+    if (
+      typeof rec.drawerMaterialId === 'number' &&
+      Number.isFinite(rec.drawerMaterialId) &&
+      rec.drawerMaterialId > 0
+    ) {
+      out.drawerMaterialId = rec.drawerMaterialId;
+    }
+    return out;
+  }
+
+  return undefined;
 }
 
 function normalizePanelKeyGrainOverrides(
@@ -789,12 +1003,14 @@ function normalizeLayoutNode(raw: unknown, fallbackId = 'zone-root'): LayoutNode
     .map((item, idx) => normalizeZoneShelfItem(item, idx, id))
     .filter((item): item is ZoneShelfItem => item !== null);
   const system32 = normalizeSystem32Config(rec.system32);
+  const front = normalizeZoneFrontConfig(rec.front, id);
 
   const zone: LayoutZoneNode = {
     id,
     kind: 'zone',
     shelves,
     ...(system32 ? { system32 } : {}),
+    ...(front ? { front } : {}),
     ...(label ? { label } : {}),
   };
   return zone;
@@ -900,6 +1116,120 @@ export function resolveInteriorPanelOwner(
   return collectInteriorPanelKeyMap(root).get(panelKey) ?? null;
 }
 
+export type ResolvedFrontPanelOwner =
+  | {
+      kind: 'doors';
+      zoneId: string;
+      panelKey: string;
+      leafSide: 'left' | 'right';
+      doorConfig: ZoneDoorConfig;
+    }
+  | {
+      kind: 'drawer';
+      zoneId: string;
+      panelKey: string;
+      partRole: 'celo-zasuvky' | 'dno-zasuvky' | 'zada-zasuvky';
+      drawerIndex: number;
+      drawerItem: ZoneDrawerItem;
+      drawersConfig: ZoneDrawersConfig;
+    };
+
+export function collectFrontPanelKeyMap(
+  root: LayoutNode | undefined,
+): Map<string, ResolvedFrontPanelOwner> {
+  const map = new Map<string, ResolvedFrontPanelOwner>();
+  if (!root) return map;
+
+  let doorZoneCounter = 0;
+  let globalDrawerCounter = 0;
+
+  const walk = (node: LayoutNode): void => {
+    if (node.kind === 'zone') {
+      if (!node.front) return;
+      if (node.front.kind === 'doors') {
+        doorZoneCounter += 1;
+        if (node.front.openingSide === 'dvoukřídlá') {
+          const leftKey = `dvirka-${doorZoneCounter}-leva`;
+          const rightKey = `dvirka-${doorZoneCounter}-prava`;
+          map.set(leftKey, {
+            kind: 'doors',
+            zoneId: node.id,
+            panelKey: leftKey,
+            leafSide: 'left',
+            doorConfig: node.front,
+          });
+          map.set(rightKey, {
+            kind: 'doors',
+            zoneId: node.id,
+            panelKey: rightKey,
+            leafSide: 'right',
+            doorConfig: node.front,
+          });
+        } else {
+          const key = `dvirka-${doorZoneCounter}`;
+          map.set(key, {
+            kind: 'doors',
+            zoneId: node.id,
+            panelKey: key,
+            leafSide: node.front.openingSide === 'pravá' ? 'right' : 'left',
+            doorConfig: node.front,
+          });
+        }
+        return;
+      }
+
+      node.front.items.forEach((item, dIdx) => {
+        globalDrawerCounter += 1;
+        const celoKey = `celo-zasuvky-${globalDrawerCounter}`;
+        const dnoKey = `dno-zasuvky-${globalDrawerCounter}`;
+        const zadaKey = `zada-zasuvky-${globalDrawerCounter}`;
+        map.set(celoKey, {
+          kind: 'drawer',
+          zoneId: node.id,
+          panelKey: celoKey,
+          partRole: 'celo-zasuvky',
+          drawerIndex: dIdx,
+          drawerItem: item,
+          drawersConfig: node.front as ZoneDrawersConfig,
+        });
+        map.set(dnoKey, {
+          kind: 'drawer',
+          zoneId: node.id,
+          panelKey: dnoKey,
+          partRole: 'dno-zasuvky',
+          drawerIndex: dIdx,
+          drawerItem: item,
+          drawersConfig: node.front as ZoneDrawersConfig,
+        });
+        map.set(zadaKey, {
+          kind: 'drawer',
+          zoneId: node.id,
+          panelKey: zadaKey,
+          partRole: 'zada-zasuvky',
+          drawerIndex: dIdx,
+          drawerItem: item,
+          drawersConfig: node.front as ZoneDrawersConfig,
+        });
+      });
+      return;
+    }
+
+    for (const child of node.children) {
+      walk(child);
+    }
+  };
+
+  walk(root);
+  return map;
+}
+
+export function resolveFrontPanelOwner(
+  root: LayoutNode | undefined,
+  panelKey: string,
+): ResolvedFrontPanelOwner | null {
+  return collectFrontPanelKeyMap(root).get(panelKey) ?? null;
+}
+
 export function getShelfPinOptions(hardwareCatalog: HardwareItem[]): HardwareItem[] {
   return hardwareCatalog.filter(
     (h) =>
@@ -966,6 +1296,11 @@ export function createDefaultCabinet(
     (m) => m.available && m.thicknessMm <= 4,
     materials,
   );
+  const drawerMaterialId = resolveDefaultMaterialId(
+    DEFAULT_DRAWER_MATERIAL_ID,
+    (m) => m.available && m.category === 'DTDL' && m.thicknessMm === 16,
+    materials,
+  );
   const profile = getHardwareProfileById(profileId);
   const joinery = createDefaultJoineryConfig(profile.id);
   const carcassMaterial = materials.find((m) => m.id === carcassMaterialId);
@@ -991,6 +1326,7 @@ export function createDefaultCabinet(
     carcassMaterialId,
     frontMaterialId: carcassMaterialId,
     backMaterialId,
+    drawerMaterialId,
     baseMode: 'nozky',
     bottomMode: 'vložené',
     plinth: createDefaultPlinthConfig(profile.id),
@@ -1023,7 +1359,7 @@ export function createDefaultCabinet(
       hingeCode: 'M0900296',
       mountingPlateCode: 'M0900297',
       handleCode: null,
-      gapMm: 2,
+      gapMm: 3,
     },
     drawers: [],
     hardwareProfileId: profile.id,
@@ -1100,6 +1436,9 @@ function normalizeCabinet(raw: Partial<CabinetConfig>, index: number): CabinetCo
     : carcassMaterialId;
   const rawBackId = raw.back?.materialId ?? raw.backMaterialId;
   const backMaterialId = hasMaterial(rawBackId) ? rawBackId : fallback.backMaterialId;
+  const drawerMaterialId = hasMaterial(raw.drawerMaterialId)
+    ? raw.drawerMaterialId
+    : fallback.drawerMaterialId;
 
   const baseMode = raw.baseMode ?? fallback.baseMode;
   const bottomMode =
@@ -1122,6 +1461,7 @@ function normalizeCabinet(raw: Partial<CabinetConfig>, index: number): CabinetCo
       carcassMaterialId,
       frontMaterialId,
       backMaterialId,
+      drawerMaterialId,
       baseMode,
       bottomMode,
       plinth: { ...fallback.plinth, ...(raw.plinth ?? {}) },
