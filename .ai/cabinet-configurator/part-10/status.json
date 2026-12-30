@@ -5,14 +5,14 @@
   "tier": "Balanced",
   "effort": "Medium",
   "depends_on": [
-    "part-09"
+    "part-11"
   ],
   "est_human_hours": 8,
-  "status": "needs_amendment",
+  "status": "pending",
   "branch": "feat/cabinet-configurator",
   "handover_ids": [],
   "verified_cmd": null,
-  "updated_at": "2026-12-30T21:40:56Z",
+  "updated_at": "2026-12-30T21:46:30Z",
   "attempts": [
     {
       "attempt": 1,

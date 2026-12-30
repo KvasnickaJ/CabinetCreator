@@ -11,7 +11,7 @@
 - **Subplan Path:** `None (flat)`
 - **Target Branch & Protected Default:** `feat/cabinet-configurator` (never auto-commit directly on `main`)
 - **Objective:** Complete Stage 4 of the configurator by adding persistent `"Zadáno"` (entered on `truhlarske-prirezy.cz`) tracking across panels, CNC operations, and hardware SKUs (saved in `localStorage` and round-tripped in project JSON export/import), refining order entry & hardware BOM usability (cabinet source breakdown, hide-entered filter, hardware search/category filter), and building ink-friendly `@media print` A4 workshop sheets (project summary, cut list & ABS schedule, CNC cards with SVG drawings + exact 9-column CNC tables, and hardware/material BOM).
-- **Depends On:** `part-09`
+- **Depends On:** `part-11`
 - **Est. Human Hours (Assumed Hand Baseline):** `8`h
 - **Baked-In Repo Rules & Overrides:**
   - **Language Policy:** Code, filenames, tests, and commit messages strictly in English; all UI labels, Czech terms, tooltips, print headings, and export rows strictly in Czech matching `truhlarske-prirezy.cz`.
@@ -72,10 +72,12 @@
 3. When the user enables **`Skrýt zadané`** in `OrderEntryTab` or `HardwareBomTab`, checked items shall be hidden while accurate overall completion counters (`Zadáno dílců`, `Zadáno CNC`, `Zadáno kování`) remain visible; clicking **`Vynulovat stav zadání`** shall clear checked items cleanly.
 4. When the user triggers **`Tisk dokumentace`** (`window.print()`), `WorkshopPrintSheet` and `@media print` styles shall hide interactive UI chrome and render a clean A4 workshop document containing project overview, material-grouped cut list & ABS table, CNC cards (with `CncPartViewerSvg` + exact 9-column CNC table), and hardware/material BOM summary.
 
+- **Prior WIP Context (Preserved in Git):** The core Stage 4 deliverables (`WorkshopPrintSheet.tsx`, `OrderEntryTab.tsx`, `HardwareBomTab.tsx`, `CncPartViewerSvg.tsx`, `storage.ts`, `App.tsx`, `index.css`, and initial Stage 4 tests in `app.test.tsx`) were already implemented and saved in `wip(part-10)` before pausing for `part-11` (carcass/front material decoupling & per-panel material overrides). Review and verify those existing files against all Acceptance Criteria below, add/verify integration coverage for per-panel material overrides (`"Zadáno"` signature auto-staling, `OrderEntryTab` material grouping, and `WorkshopPrintSheet` rendering of overridden panels), and complete both Automated Fast Gate and Human / Bench Gate.
+
 ## Verification Gates
 - **Baseline Check (Before Edits):** `git status --short --branch && npm run typecheck && npm run lint && npm test`
 - **Fast Gate (Automated — Required):** `npm run typecheck && npm run lint && npm test && npm run build` (all existing Stage 1–3.5 tests plus new Stage 4 `"Zadáno"`, JSON round-trip, auto-reset, filter, and print-sheet tests passing; production Vite build passes)
-- **Human / Bench Gate (Optional Physical / Visual Gate):** Visual browser & Print Preview check via temporary `npm run dev` (stop server cleanly after inspection): verify `"Zadáno"` checkboxes persist across page reload and JSON import/export, test `"Skrýt zadané"` and cabinet source labels, and open browser Print Preview (`Cmd+P` / `Tisk dokumentace`) to confirm clean A4 workshop sheets with crisp CNC SVG diagrams and zero app chrome bleed.
+- **Human / Bench Gate (Optional Physical / Visual Gate):** Visual browser & Print Preview check via temporary `npm run dev` (stop server cleanly after inspection): verify independent carcass vs. front materials and per-panel material override (single panel changes without affecting siblings), verify `"Zadáno"` checkboxes persist across reload/JSON import and auto-reset when a single panel's material or dimension changes, test `"Skrýt zadané"` and cabinet source labels, and open browser Print Preview (`Cmd+P` / `Tisk dokumentace`) to confirm clean A4 workshop sheets with crisp CNC SVG diagrams and zero app chrome bleed.
 - **Full CI Gate (If Required Here):** None
 - **Refresh Progress Command (Root):** `sh .ai/cabinet-configurator/scripts/refresh_progress.sh`
 - **Refresh Check Command (Root):** `sh .ai/cabinet-configurator/scripts/refresh_progress.sh --check`
