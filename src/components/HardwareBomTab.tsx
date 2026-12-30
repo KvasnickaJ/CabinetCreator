@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ProjectCalculationResult } from '../engine';
 import {
   computeWholeBoardTotals,
@@ -6,15 +6,77 @@ import {
   formatCurrencyCz,
   formatNumberCz,
 } from '../utils/clipboard';
+import {
+  computeOrderEntryProgressStats,
+  createEmptyOrderEntryProgress,
+  type OrderEntryProgress,
+} from '../utils/storage';
 
 interface HardwareBomTabProps {
   calculation: ProjectCalculationResult;
+  progress?: OrderEntryProgress;
+  onToggleHardwareEntered?: (code: string) => void;
+  onResetHardwareProgress?: () => void;
+  onPrintDocumentation?: () => void;
 }
 
-export function HardwareBomTab({ calculation }: HardwareBomTabProps) {
+export function HardwareBomTab({
+  calculation,
+  progress,
+  onToggleHardwareEntered,
+  onResetHardwareProgress,
+  onPrintDocumentation,
+}: HardwareBomTabProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [hideEntered, setHideEntered] = useState(false);
   const [copiedFeedback, setCopiedFeedback] = useState<string | null>(null);
   const { bom } = calculation;
   const wholeTotals = computeWholeBoardTotals(bom);
+  const safeProgress = progress ?? createEmptyOrderEntryProgress();
+
+  const stats = useMemo(
+    () =>
+      computeOrderEntryProgressStats(
+        calculation.cutList,
+        bom.hardware,
+        safeProgress,
+      ),
+    [calculation.cutList, bom.hardware, safeProgress],
+  );
+
+  const categories = useMemo(
+    () =>
+      Array.from(new Set(bom.hardware.map((h) => h.category))).sort((a, b) =>
+        a.localeCompare(b, 'cs'),
+      ),
+    [bom.hardware],
+  );
+
+  const filteredHardware = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return bom.hardware.filter((line) => {
+      if (categoryFilter !== 'ALL' && line.category !== categoryFilter) {
+        return false;
+      }
+      if (hideEntered && safeProgress.enteredHardware[line.code]) {
+        return false;
+      }
+      if (
+        query &&
+        !line.code.toLowerCase().includes(query) &&
+        !line.name.toLowerCase().includes(query)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [bom.hardware, categoryFilter, hideEntered, safeProgress.enteredHardware, searchQuery]);
+
+  const hwProgressPct =
+    stats.totalHardwareCount > 0
+      ? Math.round((stats.enteredHardwareCount / stats.totalHardwareCount) * 100)
+      : 0;
 
   const handleCopy = async (label: string, value: string) => {
     const ok = await copyTextToClipboard(value);
@@ -95,28 +157,122 @@ export function HardwareBomTab({ calculation }: HardwareBomTabProps) {
 
       {/* Hardware BOM table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">
-              Seznam kování ({bom.hardware.length} položek)
-            </h2>
-            <p className="text-xs text-slate-600">
-              Přesné katalogové kódy pro vložení do košíku na truhlarske-prirezy.cz
-            </p>
+        <div className="space-y-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Seznam kování ({bom.hardware.length} položek)
+              </h2>
+              <p className="text-xs text-slate-600">
+                Přesné katalogové kódy pro vložení do košíku na truhlarske-prirezy.cz
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {bom.hardware.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(
+                      'Seznam kování',
+                      bom.hardware.map((h) => `${h.code}\t${h.quantity}\t${h.name}`).join('\n'),
+                    )
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  Kopírovat celý seznam (TSV)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => (onPrintDocumentation ? onPrintDocumentation() : window.print())}
+                className="rounded-lg border border-emerald-700 bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                Tisk dokumentace
+              </button>
+            </div>
           </div>
+
           {bom.hardware.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                handleCopy(
-                  'Seznam kování',
-                  bom.hardware.map((h) => `${h.code}\t${h.quantity}\t${h.name}`).join('\n'),
-                )
-              }
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-            >
-              Kopírovat celý seznam (TSV)
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="sr-only" htmlFor="hw-search-input">
+                  Hledat kování
+                </label>
+                <input
+                  id="hw-search-input"
+                  type="text"
+                  aria-label="Hledat kování"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Hledat kód nebo název..."
+                  className="w-48 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                />
+
+                <label className="sr-only" htmlFor="hw-category-select">
+                  Filtr kategorie kování
+                </label>
+                <select
+                  id="hw-category-select"
+                  aria-label="Filtr kategorie kování"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-emerald-600 focus:outline-none"
+                >
+                  <option value="ALL">Všechny kategorie</option>
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                  <input
+                    type="checkbox"
+                    checked={hideEntered}
+                    onChange={(e) => setHideEntered(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-emerald-700"
+                  />
+                  Skrýt zadané
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => onResetHardwareProgress?.()}
+                  disabled={stats.enteredHardwareCount === 0}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Vynulovat stav zadání
+                </button>
+              </div>
+
+              <div className="flex min-w-44 flex-col gap-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-slate-700">
+                    Zadáno kování:{' '}
+                    <strong className="tabular-nums text-slate-900">
+                      {stats.enteredHardwareCount} / {stats.totalHardwareCount}
+                    </strong>
+                  </span>
+                  <span className="font-semibold tabular-nums text-emerald-800">
+                    {hwProgressPct} %
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Průběh zadání kování"
+                  aria-valuenow={hwProgressPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200"
+                >
+                  <div
+                    className="h-full rounded-full bg-emerald-600 transition-all duration-200"
+                    style={{ width: `${hwProgressPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
           )}
         </div>
 
@@ -125,11 +281,21 @@ export function HardwareBomTab({ calculation }: HardwareBomTabProps) {
             Pro aktuální konfiguraci není vyžadováno žádné kování (např. kolíky zalisované z výroby
             bez nožek).
           </div>
+        ) : filteredHardware.length === 0 ? (
+          <div className="p-4 text-xs text-slate-600">
+            {hideEntered &&
+            stats.enteredHardwareCount === stats.totalHardwareCount &&
+            !searchQuery.trim() &&
+            categoryFilter === 'ALL'
+              ? `Všechno kování je označené jako zadané (${stats.enteredHardwareCount} / ${stats.totalHardwareCount}).`
+              : 'Žádné kování neodpovídá zvolenému filtru.'}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                  <th className="w-14 px-3 py-2 text-center">Zadáno</th>
                   <th className="px-3 py-2">Kód katalogu</th>
                   <th className="px-3 py-2">Název položky</th>
                   <th className="px-3 py-2">Kategorie</th>
@@ -140,37 +306,73 @@ export function HardwareBomTab({ calculation }: HardwareBomTabProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 tabular-nums">
-                {bom.hardware.map((line) => (
-                  <tr key={line.code} className="hover:bg-slate-50">
-                    <td className="px-3 py-2">
-                      <div className="flex items-center gap-1.5">
-                        <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-900">
-                          {line.code}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(`Kód ${line.code}`, line.code)}
-                          aria-label={`Kopírovat kód ${line.code}`}
-                          className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
-                        >
-                          Kop. kód
-                        </button>
-                      </div>
-                    </td>
-                    <td className="px-3 py-2 font-medium text-slate-900">{line.name}</td>
-                    <td className="px-3 py-2 text-slate-600">{line.category}</td>
-                    <td className="px-3 py-2 font-semibold text-slate-900">
-                      {line.quantity} {line.unit}
-                    </td>
-                    <td className="px-3 py-2">{formatCurrencyCz(line.unitPriceExclVat)}</td>
-                    <td className="px-3 py-2 font-medium">
-                      {formatCurrencyCz(line.totalPriceExclVat)}
-                    </td>
-                    <td className="px-3 py-2 font-semibold text-emerald-900">
-                      {formatCurrencyCz(line.totalPriceInclVat)}
-                    </td>
-                  </tr>
-                ))}
+                {filteredHardware.map((line) => {
+                  const isEntered = Boolean(safeProgress.enteredHardware[line.code]);
+                  return (
+                    <tr
+                      key={line.code}
+                      className={
+                        isEntered
+                          ? 'bg-emerald-50/40 text-slate-500 transition-colors'
+                          : 'hover:bg-slate-50'
+                      }
+                    >
+                      <td className="px-3 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isEntered}
+                          onChange={() => onToggleHardwareEntered?.(line.code)}
+                          aria-label={`Zadáno kování ${line.code}`}
+                          className="h-4 w-4 cursor-pointer accent-emerald-700"
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex items-center gap-1.5">
+                          <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-900">
+                            {line.code}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(`Kód ${line.code}`, line.code)}
+                            aria-label={`Kopírovat kód ${line.code}`}
+                            className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
+                          >
+                            Kop. kód
+                          </button>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={
+                              isEntered
+                                ? 'font-medium text-slate-500 line-through decoration-emerald-600/60'
+                                : 'font-medium text-slate-900'
+                            }
+                          >
+                            {line.name}
+                          </span>
+                          {isEntered && (
+                            <span className="rounded border border-emerald-300 bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              Zadáno
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-slate-600">{line.category}</td>
+                      <td className="px-3 py-2 font-semibold text-slate-900">
+                        {line.quantity} {line.unit}
+                      </td>
+                      <td className="px-3 py-2">{formatCurrencyCz(line.unitPriceExclVat)}</td>
+                      <td className="px-3 py-2 font-medium">
+                        {formatCurrencyCz(line.totalPriceExclVat)}
+                      </td>
+                      <td className="px-3 py-2 font-semibold text-emerald-900">
+                        {formatCurrencyCz(line.totalPriceInclVat)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

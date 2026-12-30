@@ -12,6 +12,7 @@ import { HardwareSettingsModal } from './components/HardwareSettingsModal';
 import { MaterialPicker } from './components/MaterialPicker';
 import { OrderEntryTab } from './components/OrderEntryTab';
 import { ValidationBanner } from './components/ValidationBanner';
+import { WorkshopPrintSheet } from './components/WorkshopPrintSheet';
 import {
   calculateProject,
   getDefaultHardwareCatalog,
@@ -25,6 +26,7 @@ import {
   computeAutoRabbetDimensions,
   createDefaultCabinet,
   createDefaultWorkspaceState,
+  createEmptyOrderEntryProgress,
   duplicateCabinet,
   ensureCabinetPlacements,
   loadWorkspaceState,
@@ -32,6 +34,7 @@ import {
   saveWorkspaceState,
   serializeProjectForExport,
   syncCabinetAutoBackParams,
+  toggleProgressRecordKey,
   type WorkspaceState,
 } from './utils/storage';
 
@@ -198,11 +201,86 @@ export default function App() {
     );
   };
 
+  const orderEntryProgress = workspace.orderEntryProgress ?? createEmptyOrderEntryProgress();
+
+  const handleTogglePanelEntered = (panelSignature: string) => {
+    setWorkspace((prev) => {
+      const current = prev.orderEntryProgress ?? createEmptyOrderEntryProgress();
+      return {
+        ...prev,
+        orderEntryProgress: {
+          ...current,
+          enteredPanels: toggleProgressRecordKey(current.enteredPanels, panelSignature),
+        },
+      };
+    });
+  };
+
+  const handleToggleCncOpEntered = (cncOpKey: string) => {
+    setWorkspace((prev) => {
+      const current = prev.orderEntryProgress ?? createEmptyOrderEntryProgress();
+      return {
+        ...prev,
+        orderEntryProgress: {
+          ...current,
+          enteredCncOps: toggleProgressRecordKey(current.enteredCncOps, cncOpKey),
+        },
+      };
+    });
+  };
+
+  const handleResetOrderEntryProgress = () => {
+    setWorkspace((prev) => {
+      const current = prev.orderEntryProgress ?? createEmptyOrderEntryProgress();
+      return {
+        ...prev,
+        orderEntryProgress: {
+          ...current,
+          enteredPanels: {},
+          enteredCncOps: {},
+        },
+      };
+    });
+  };
+
+  const handleToggleHardwareEntered = (code: string) => {
+    setWorkspace((prev) => {
+      const current = prev.orderEntryProgress ?? createEmptyOrderEntryProgress();
+      return {
+        ...prev,
+        orderEntryProgress: {
+          ...current,
+          enteredHardware: toggleProgressRecordKey(current.enteredHardware, code),
+        },
+      };
+    });
+  };
+
+  const handleResetHardwareProgress = () => {
+    setWorkspace((prev) => {
+      const current = prev.orderEntryProgress ?? createEmptyOrderEntryProgress();
+      return {
+        ...prev,
+        orderEntryProgress: {
+          ...current,
+          enteredHardware: {},
+        },
+      };
+    });
+  };
+
+  const handlePrintDocumentation = () => {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    }
+  };
+
   const handleExportJson = () => {
     const json = serializeProjectForExport(
       effectiveProject,
       workspace.hardwareProfiles,
       cabinetPlacements,
+      orderEntryProgress,
     );
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -232,6 +310,7 @@ export default function App() {
         hardwareProfiles: imported.hardwareProfiles,
         selectedCabinetId: imported.project.cabinets[0].id,
         cabinetPlacements: imported.cabinetPlacements,
+        orderEntryProgress: imported.orderEntryProgress,
       });
       setSelectedPanelId('');
       setSelectedZoneId('zone-root');
@@ -340,13 +419,14 @@ export default function App() {
   const isConfiguratorTab = activeTab === 'configurator';
 
   return (
-    <div
-      className={
-        isConfiguratorTab
-          ? 'flex min-h-screen flex-col bg-slate-100 text-slate-900 lg:h-dvh lg:overflow-hidden'
-          : 'flex min-h-screen flex-col bg-slate-100 text-slate-900'
-      }
-    >
+    <>
+      <div
+        className={
+          isConfiguratorTab
+            ? 'flex min-h-screen flex-col bg-slate-100 text-slate-900 lg:h-dvh lg:overflow-hidden print:hidden'
+            : 'flex min-h-screen flex-col bg-slate-100 text-slate-900 print:hidden'
+        }
+      >
       {/* Row 1: Set Name + Main Section Selector + Project JSON Actions */}
       <header className="shrink-0 border-b border-slate-300 bg-white">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-3 py-1.5 sm:px-4">
@@ -416,6 +496,13 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handlePrintDocumentation}
+              className="rounded border border-emerald-700 bg-emerald-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800"
+            >
+              Tisk dokumentace
+            </button>
             <button
               type="button"
               onClick={() => setIsHardwareModalOpen(true)}
@@ -792,6 +879,11 @@ export default function App() {
             />
             <OrderEntryTab
               calculation={calculation}
+              progress={orderEntryProgress}
+              onTogglePanelEntered={handleTogglePanelEntered}
+              onToggleCncOpEntered={handleToggleCncOpEntered}
+              onResetOrderEntryProgress={handleResetOrderEntryProgress}
+              onPrintDocumentation={handlePrintDocumentation}
               onInspectPanel={(cabId, panelId) => {
                 setWorkspace((prev) => ({ ...prev, selectedCabinetId: cabId }));
                 setSelectedPanelId(panelId);
@@ -804,7 +896,13 @@ export default function App() {
 
         {activeTab === 'bom' && (
           <div className="rounded-b-xl rounded-tr-xl border border-slate-300 bg-white p-4 shadow-xs">
-            <HardwareBomTab calculation={calculation} />
+            <HardwareBomTab
+              calculation={calculation}
+              progress={orderEntryProgress}
+              onToggleHardwareEntered={handleToggleHardwareEntered}
+              onResetHardwareProgress={handleResetHardwareProgress}
+              onPrintDocumentation={handlePrintDocumentation}
+            />
           </div>
         )}
       </main>
@@ -844,6 +942,8 @@ export default function App() {
         onSaveProfile={handleSaveHardwareProfile}
         onClose={() => setIsHardwareModalOpen(false)}
       />
-    </div>
+      </div>
+      <WorkshopPrintSheet calculation={calculation} />
+    </>
   );
 }

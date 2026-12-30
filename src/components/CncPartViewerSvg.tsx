@@ -14,6 +14,7 @@ interface CncPartViewerSvgProps {
   selectedPanelId: string;
   onSelectPanel: (panelId: string) => void;
   validation: ValidationResult;
+  printMode?: boolean;
 }
 
 function getEdgeStripColor(thicknessMm: EdgeBandingThicknessMm): string | null {
@@ -48,6 +49,7 @@ interface SingleFaceSvgProps {
   zoom: number;
   hoveredOpId: string | null;
   onHoverOp: (op: CncOperation | null) => void;
+  printMode?: boolean;
 }
 
 function SingleFaceSvg({
@@ -56,6 +58,7 @@ function SingleFaceSvg({
   zoom,
   hoveredOpId,
   onHoverOp,
+  printMode = false,
 }: SingleFaceSvgProps) {
   const L = Math.max(10, panel.lengthMm);
   const W = Math.max(10, panel.widthMm);
@@ -121,8 +124,12 @@ function SingleFaceSvg({
 
   return (
     <div
-      className="flex min-h-0 flex-col rounded-lg border border-slate-200 bg-white p-2.5"
-      data-testid={`cnc-face-view-${face}`}
+      className={
+        printMode
+          ? 'flex flex-col rounded border border-slate-300 bg-white p-2'
+          : 'flex min-h-0 flex-col rounded-lg border border-slate-200 bg-white p-2.5'
+      }
+      data-testid={printMode ? `cnc-print-face-view-${face}` : `cnc-face-view-${face}`}
     >
       <div className="mb-1.5 flex shrink-0 items-center justify-between text-xs">
         <span className="font-semibold text-slate-900">
@@ -136,26 +143,38 @@ function SingleFaceSvg({
         </span>
       </div>
 
-      <div className="relative min-h-0 flex-1 overflow-auto rounded border border-slate-100 bg-slate-50/40">
+      <div
+        className={
+          printMode
+            ? 'relative rounded border border-slate-200 bg-white'
+            : 'relative min-h-0 flex-1 overflow-auto rounded border border-slate-100 bg-slate-50/40'
+        }
+      >
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
           style={
-            zoom > 1
+            !printMode && zoom > 1
               ? { width: `${Math.round(zoom * 100)}%`, height: `${Math.round(zoom * 100)}%` }
-              : undefined
+              : printMode
+                ? { maxHeight: '185px' }
+                : undefined
           }
           preserveAspectRatio="xMidYMid meet"
-          className="block h-full w-full bg-white"
+          className={printMode ? 'block w-full bg-white' : 'block h-full w-full bg-white'}
           role="img"
-          aria-label={`CNC pohled ${face} pro dílec ${panel.name}`}
+          aria-label={
+            printMode
+              ? `Tiskový CNC pohled ${face} pro dílec ${panel.name}`
+              : `CNC pohled ${face} pro dílec ${panel.name}`
+          }
         >
           <rect
             x={leftX}
             y={topY}
             width={rectW}
             height={rectH}
-            fill="#fefce8"
-            stroke="#334155"
+            fill={printMode ? '#ffffff' : '#fefce8'}
+            stroke={printMode ? '#0f172a' : '#334155'}
             strokeWidth="1.5"
           />
 
@@ -303,12 +322,12 @@ function SingleFaceSvg({
             return (
               <g
                 key={op.id}
-                onMouseEnter={() => onHoverOp(op)}
-                onMouseLeave={() => onHoverOp(null)}
-                onFocus={() => onHoverOp(op)}
-                onBlur={() => onHoverOp(null)}
-                tabIndex={0}
-                className="cursor-pointer focus:outline-none"
+                onMouseEnter={printMode ? undefined : () => onHoverOp(op)}
+                onMouseLeave={printMode ? undefined : () => onHoverOp(null)}
+                onFocus={printMode ? undefined : () => onHoverOp(op)}
+                onBlur={printMode ? undefined : () => onHoverOp(null)}
+                tabIndex={printMode ? undefined : 0}
+                className={printMode ? undefined : 'cursor-pointer focus:outline-none'}
               >
                 <title>{formatOpTooltip(op)}</title>
                 <rect
@@ -351,12 +370,12 @@ function SingleFaceSvg({
             return (
               <g
                 key={op.id}
-                onMouseEnter={() => onHoverOp(op)}
-                onMouseLeave={() => onHoverOp(null)}
-                onFocus={() => onHoverOp(op)}
-                onBlur={() => onHoverOp(null)}
-                tabIndex={0}
-                className="cursor-pointer focus:outline-none"
+                onMouseEnter={printMode ? undefined : () => onHoverOp(op)}
+                onMouseLeave={printMode ? undefined : () => onHoverOp(null)}
+                onFocus={printMode ? undefined : () => onHoverOp(op)}
+                onBlur={printMode ? undefined : () => onHoverOp(null)}
+                tabIndex={printMode ? undefined : 0}
+                className={printMode ? undefined : 'cursor-pointer focus:outline-none'}
               >
                 <title>{formatOpTooltip(op)}</title>
                 <rect
@@ -386,12 +405,12 @@ function SingleFaceSvg({
             return (
               <g
                 key={op.id}
-                onMouseEnter={() => onHoverOp(op)}
-                onMouseLeave={() => onHoverOp(null)}
-                onFocus={() => onHoverOp(op)}
-                onBlur={() => onHoverOp(null)}
-                tabIndex={0}
-                className="cursor-pointer focus:outline-none"
+                onMouseEnter={printMode ? undefined : () => onHoverOp(op)}
+                onMouseLeave={printMode ? undefined : () => onHoverOp(null)}
+                onFocus={printMode ? undefined : () => onHoverOp(op)}
+                onBlur={printMode ? undefined : () => onHoverOp(null)}
+                tabIndex={printMode ? undefined : 0}
+                className={printMode ? undefined : 'cursor-pointer focus:outline-none'}
               >
                 <title>{formatOpTooltip(op)}</title>
                 <circle
@@ -466,6 +485,7 @@ export function CncPartViewerSvg({
   selectedPanelId,
   onSelectPanel,
   validation,
+  printMode = false,
 }: CncPartViewerSvgProps) {
   const [hoveredOp, setHoveredOp] = useState<CncOperation | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -473,6 +493,29 @@ export function CncPartViewerSvg({
 
   if (!selectedPanel) {
     return null;
+  }
+
+  if (printMode) {
+    return (
+      <div className="grid grid-cols-2 gap-2.5" aria-label={`Tiskový CNC výkres ${selectedPanel.name}`}>
+        <SingleFaceSvg
+          panel={selectedPanel}
+          face="Horní"
+          zoom={1}
+          hoveredOpId={null}
+          onHoverOp={() => {}}
+          printMode
+        />
+        <SingleFaceSvg
+          panel={selectedPanel}
+          face="Spodní"
+          zoom={1}
+          hoveredOpId={null}
+          onHoverOp={() => {}}
+          printMode
+        />
+      </div>
+    );
   }
 
   return (

@@ -9,9 +9,23 @@ import {
   formatEdgesForCopy,
   formatEdgesSummary,
 } from '../utils/clipboard';
+import {
+  buildCncOpProgressKey,
+  computeOrderEntryProgressStats,
+  countEnteredCncOpsForItem,
+  createEmptyOrderEntryProgress,
+  formatCutListCabinetBreakdown,
+  getCutListCabinetBreakdown,
+  type OrderEntryProgress,
+} from '../utils/storage';
 
 interface OrderEntryTabProps {
   calculation: ProjectCalculationResult;
+  progress?: OrderEntryProgress;
+  onTogglePanelEntered?: (panelSignature: string) => void;
+  onToggleCncOpEntered?: (cncOpKey: string) => void;
+  onResetOrderEntryProgress?: () => void;
+  onPrintDocumentation?: () => void;
   onInspectPanel?: (cabinetId: string, panelId: string) => void;
 }
 
@@ -28,9 +42,43 @@ function formatGrainText(grain: MergedCutListItem['grainOrientation']): string {
   return 'Libovolně';
 }
 
-export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProps) {
+export function OrderEntryTab({
+  calculation,
+  progress,
+  onTogglePanelEntered,
+  onToggleCncOpEntered,
+  onResetOrderEntryProgress,
+  onPrintDocumentation,
+  onInspectPanel,
+}: OrderEntryTabProps) {
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const [hideEntered, setHideEntered] = useState(false);
   const [copiedFeedback, setCopiedFeedback] = useState<string | null>(null);
+
+  const safeProgress = progress ?? createEmptyOrderEntryProgress();
+
+  const stats = useMemo(
+    () =>
+      computeOrderEntryProgressStats(
+        calculation.cutList,
+        calculation.bom.hardware,
+        safeProgress,
+      ),
+    [calculation.cutList, calculation.bom.hardware, safeProgress],
+  );
+
+  const sourceBreakdownBySig = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of calculation.cutList) {
+      map.set(
+        item.signature,
+        formatCutListCabinetBreakdown(
+          getCutListCabinetBreakdown(item, calculation.cabinets),
+        ),
+      );
+    }
+    return map;
+  }, [calculation.cutList, calculation.cabinets]);
 
   const groupedByMaterial = useMemo(() => {
     const groups = new Map<
@@ -63,6 +111,21 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
     return Array.from(groups.values());
   }, [calculation.cutList]);
 
+  const visibleGroups = useMemo(() => {
+    return groupedByMaterial
+      .map((group) => ({
+        ...group,
+        visibleItems: hideEntered
+          ? group.items.filter((item) => !safeProgress.enteredPanels[item.signature])
+          : group.items,
+      }))
+      .filter((group) => !hideEntered || group.visibleItems.length > 0);
+  }, [groupedByMaterial, hideEntered, safeProgress.enteredPanels]);
+
+  const totalTasks = stats.totalPanelsCount + stats.totalCncOpsCount;
+  const completedTasks = stats.enteredPanelsCount + stats.enteredCncOpsCount;
+  const progressPct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
   const handleCopy = async (label: string, value: string) => {
     const ok = await copyTextToClipboard(value);
     setCopiedFeedback(
@@ -89,32 +152,94 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
       className="space-y-4"
       aria-label="Zadání do truhlarske-prirezy.cz"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div>
-          <h2 className="text-base font-bold text-slate-900">
-            Zadání do truhlarske-prirezy.cz
-          </h2>
-          <p className="text-xs text-slate-600">
-            Dílce jsou sloučené podle materiálu, rozměrů, orientace vláken, ABS hran a CNC operací.
-            Tlačítky jedním kliknutím zkopírujete hodnoty přímo do formuláře objednávky.
-          </p>
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Zadání do truhlarske-prirezy.cz
+            </h2>
+            <p className="text-xs text-slate-600">
+              Dílce jsou sloučené podle materiálu, rozměrů, orientace vláken, ABS hran a CNC
+              operací. Tlačítky jedním kliknutím zkopírujete hodnoty přímo do formuláře objednávky.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={hideEntered}
+                onChange={(e) => setHideEntered(e.target.checked)}
+                className="h-3.5 w-3.5 accent-emerald-700"
+              />
+              Skrýt zadané
+            </label>
+            <button
+              type="button"
+              onClick={() => onResetOrderEntryProgress?.()}
+              disabled={stats.enteredPanelsCount === 0 && stats.enteredCncOpsCount === 0}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Vynulovat stav zadání
+            </button>
+            <button
+              type="button"
+              onClick={() => expandAll(true)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Rozbalit všechna CNC
+            </button>
+            <button
+              type="button"
+              onClick={() => expandAll(false)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Sbalit všechna CNC
+            </button>
+            <button
+              type="button"
+              onClick={() => (onPrintDocumentation ? onPrintDocumentation() : window.print())}
+              className="rounded-lg border border-emerald-700 bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+            >
+              Tisk dokumentace
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => expandAll(true)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-3 font-medium text-slate-700">
+              <span>
+                Zadáno dílců:{' '}
+                <strong className="tabular-nums text-slate-900">
+                  {stats.enteredPanelsCount} / {stats.totalPanelsCount}
+                </strong>
+              </span>
+              <span className="text-slate-300">|</span>
+              <span>
+                Zadáno CNC operací:{' '}
+                <strong className="tabular-nums text-slate-900">
+                  {stats.enteredCncOpsCount} / {stats.totalCncOpsCount}
+                </strong>
+              </span>
+            </div>
+            <span className="font-semibold tabular-nums text-emerald-800">
+              {progressPct} % dokončeno
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="Průběh zadání dílců a CNC"
+            aria-valuenow={progressPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-2 w-full overflow-hidden rounded-full bg-slate-200"
           >
-            Rozbalit všechna CNC
-          </button>
-          <button
-            type="button"
-            onClick={() => expandAll(false)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Sbalit všechna CNC
-          </button>
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all duration-200"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
         </div>
       </div>
 
@@ -127,7 +252,14 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
         </div>
       )}
 
-      {groupedByMaterial.map((group) => {
+      {hideEntered && visibleGroups.length === 0 && calculation.cutList.length > 0 && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs font-medium text-emerald-900">
+          Všechny dílce jsou označené jako zadané ({stats.enteredPanelsCount} /{' '}
+          {stats.totalPanelsCount}).
+        </div>
+      )}
+
+      {visibleGroups.map((group) => {
         const bomMat = calculation.bom.materials.find((m) => m.materialId === group.materialId);
         return (
           <div
@@ -170,6 +302,7 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-white text-[11px] uppercase text-slate-500">
+                    <th className="w-14 px-3 py-2 text-center">Zadáno</th>
                     <th className="px-3 py-2">Název dílce</th>
                     <th className="px-3 py-2">Ks</th>
                     <th className="px-3 py-2">Délka (X)</th>
@@ -180,8 +313,16 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {group.items.map((item) => {
+                  {group.visibleItems.map((item) => {
                     const isExpanded = Boolean(expandedRows[item.signature]);
+                    const isPanelEntered = Boolean(safeProgress.enteredPanels[item.signature]);
+                    const enteredCncForPanel = countEnteredCncOpsForItem(
+                      item,
+                      safeProgress.enteredCncOps,
+                    );
+                    const totalCncForPanel = item.cncOperations.length;
+                    const sourceText = sourceBreakdownBySig.get(item.signature) ?? '';
+
                     const edgeEntries: Array<{ label: string; value: EdgeBandingThicknessMm }> = [
                       { label: 'H1', value: item.edges.hrana1Mm },
                       { label: 'H2', value: item.edges.hrana2Mm },
@@ -189,12 +330,51 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
                       { label: 'H4', value: item.edges.hrana4Mm },
                     ];
 
+                    const visibleCncEntries = item.cncOperations
+                      .map((op, opIndex) => ({
+                        op,
+                        opIndex,
+                        opKey: buildCncOpProgressKey(item.signature, opIndex, op),
+                      }))
+                      .filter(
+                        (entry) => !hideEntered || !safeProgress.enteredCncOps[entry.opKey],
+                      );
+
                     return (
                       <Fragment key={item.signature}>
-                        <tr className="hover:bg-slate-50">
+                        <tr
+                          className={
+                            isPanelEntered
+                              ? 'bg-emerald-50/40 text-slate-500 transition-colors'
+                              : 'hover:bg-slate-50'
+                          }
+                        >
+                          <td className="px-3 py-2 text-center align-top">
+                            <input
+                              type="checkbox"
+                              checked={isPanelEntered}
+                              onChange={() => onTogglePanelEntered?.(item.signature)}
+                              aria-label={`Zadáno dílec ${item.name}`}
+                              className="mt-0.5 h-4 w-4 cursor-pointer accent-emerald-700"
+                            />
+                          </td>
+
                           <td className="px-3 py-2">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-900">{item.name}</span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={
+                                  isPanelEntered
+                                    ? 'font-semibold text-slate-500 line-through decoration-emerald-600/60'
+                                    : 'font-semibold text-slate-900'
+                                }
+                              >
+                                {item.name}
+                              </span>
+                              {isPanelEntered && (
+                                <span className="rounded border border-emerald-300 bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                  Zadáno
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleCopy('Název', item.name)}
@@ -205,6 +385,11 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
                                 Kop. název
                               </button>
                             </div>
+                            {sourceText && (
+                              <div className="mt-0.5 text-[11px] text-slate-500">
+                                Skříňky: {sourceText}
+                              </div>
+                            )}
                           </td>
 
                           <td className="px-3 py-2 font-semibold tabular-nums text-slate-900">
@@ -213,7 +398,13 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
 
                           <td className="px-3 py-2 tabular-nums">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-900">
+                              <span
+                                className={
+                                  isPanelEntered
+                                    ? 'font-semibold text-slate-500'
+                                    : 'font-semibold text-slate-900'
+                                }
+                              >
                                 {item.lengthMm} mm
                               </span>
                               <button
@@ -230,7 +421,13 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
 
                           <td className="px-3 py-2 tabular-nums">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-900">
+                              <span
+                                className={
+                                  isPanelEntered
+                                    ? 'font-semibold text-slate-500'
+                                    : 'font-semibold text-slate-900'
+                                }
+                              >
                                 {item.widthMm} mm
                               </span>
                               <button
@@ -278,6 +475,19 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
 
                           <td className="px-3 py-2 text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {totalCncForPanel > 0 && (
+                                <span
+                                  className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                    enteredCncForPanel === totalCncForPanel
+                                      ? 'border-emerald-300 bg-emerald-100 text-emerald-800'
+                                      : enteredCncForPanel > 0
+                                        ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                        : 'border-slate-200 bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {enteredCncForPanel}/{totalCncForPanel} CNC
+                                </span>
+                              )}
                               {onInspectPanel && item.cabinetIds[0] && item.sourcePanelIds[0] && (
                                 <button
                                   type="button"
@@ -299,7 +509,7 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
                                     : 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                                 }`}
                               >
-                                CNC ({item.cncOperations.length})
+                                CNC ({totalCncForPanel})
                               </button>
                             </div>
                           </td>
@@ -307,12 +517,12 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
 
                         {isExpanded && (
                           <tr className="bg-slate-50/90">
-                            <td colSpan={7} className="px-4 py-3">
+                            <td colSpan={8} className="px-4 py-3">
                               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                                 <span className="font-semibold text-slate-800">
-                                  CNC operace pro dílec „{item.name}“ ({item.cncOperations.length})
+                                  CNC operace pro dílec „{item.name}“ ({totalCncForPanel})
                                 </span>
-                                {item.cncOperations.length > 0 && (
+                                {totalCncForPanel > 0 && (
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -328,15 +538,21 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
                                 )}
                               </div>
 
-                              {item.cncOperations.length === 0 ? (
+                              {totalCncForPanel === 0 ? (
                                 <p className="text-slate-500">
                                   Tento dílec nemá žádné CNC operace.
+                                </p>
+                              ) : visibleCncEntries.length === 0 ? (
+                                <p className="text-emerald-800">
+                                  Všechny CNC operace tohoto dílce jsou označené jako zadané (
+                                  {enteredCncForPanel} / {totalCncForPanel}).
                                 </p>
                               ) : (
                                 <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
                                   <table className="w-full border-collapse text-left text-xs">
                                     <thead>
                                       <tr className="border-b border-slate-200 bg-slate-100 text-[11px] font-semibold text-slate-700">
+                                        <th className="w-14 px-2.5 py-1.5 text-center">Zadáno</th>
                                         {CNC_TABLE_HEADERS.map((col) => (
                                           <th key={col} className="px-2.5 py-1.5">
                                             {col}
@@ -346,39 +562,66 @@ export function OrderEntryTab({ calculation, onInspectPanel }: OrderEntryTabProp
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100 tabular-nums">
-                                      {item.cncOperations.map((op) => (
-                                        <tr key={op.id} className="hover:bg-slate-50">
-                                          <td className="px-2.5 py-1.5 font-medium">{op.Plocha}</td>
-                                          <td className="px-2.5 py-1.5">{op.Typ}</td>
-                                          <td className="px-2.5 py-1.5">{formatCncCell(op.Ø)}</td>
-                                          <td className="px-2.5 py-1.5">{op.X}</td>
-                                          <td className="px-2.5 py-1.5">{op.Y}</td>
-                                          <td className="px-2.5 py-1.5">{formatCncCell(op.Z)}</td>
-                                          <td className="px-2.5 py-1.5">
-                                            {formatCncCell(op.Šířka)}
-                                          </td>
-                                          <td className="px-2.5 py-1.5">
-                                            {formatCncCell(op['d / hl'])}
-                                          </td>
-                                          <td className="px-2.5 py-1.5">
-                                            {formatCncCell(op.Hrana)}
-                                          </td>
-                                          <td className="px-2.5 py-1.5 text-right">
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                handleCopy(
-                                                  `CNC ${op.Typ}`,
-                                                  formatCncRowForCopy(op),
-                                                )
-                                              }
-                                              className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200"
-                                            >
-                                              Kop. řádek
-                                            </button>
-                                          </td>
-                                        </tr>
-                                      ))}
+                                      {visibleCncEntries.map(({ op, opIndex, opKey }) => {
+                                        const isOpEntered = Boolean(
+                                          safeProgress.enteredCncOps[opKey],
+                                        );
+                                        return (
+                                          <tr
+                                            key={opKey}
+                                            className={
+                                              isOpEntered
+                                                ? 'bg-emerald-50/40 text-slate-400 line-through decoration-emerald-600/60'
+                                                : 'hover:bg-slate-50'
+                                            }
+                                          >
+                                            <td className="px-2.5 py-1.5 text-center">
+                                              <input
+                                                type="checkbox"
+                                                checked={isOpEntered}
+                                                onChange={() => onToggleCncOpEntered?.(opKey)}
+                                                aria-label={`Zadáno CNC ${item.name} #${opIndex + 1} (${op.Typ})`}
+                                                className="h-3.5 w-3.5 cursor-pointer accent-emerald-700"
+                                              />
+                                            </td>
+                                            <td className="px-2.5 py-1.5 font-medium">
+                                              {op.Plocha}
+                                            </td>
+                                            <td className="px-2.5 py-1.5">{op.Typ}</td>
+                                            <td className="px-2.5 py-1.5">
+                                              {formatCncCell(op.Ø)}
+                                            </td>
+                                            <td className="px-2.5 py-1.5">{op.X}</td>
+                                            <td className="px-2.5 py-1.5">{op.Y}</td>
+                                            <td className="px-2.5 py-1.5">
+                                              {formatCncCell(op.Z)}
+                                            </td>
+                                            <td className="px-2.5 py-1.5">
+                                              {formatCncCell(op.Šířka)}
+                                            </td>
+                                            <td className="px-2.5 py-1.5">
+                                              {formatCncCell(op['d / hl'])}
+                                            </td>
+                                            <td className="px-2.5 py-1.5">
+                                              {formatCncCell(op.Hrana)}
+                                            </td>
+                                            <td className="px-2.5 py-1.5 text-right">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleCopy(
+                                                    `CNC ${op.Typ}`,
+                                                    formatCncRowForCopy(op),
+                                                  )
+                                                }
+                                                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200"
+                                              >
+                                                Kop. řádek
+                                              </button>
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
                                     </tbody>
                                   </table>
                                 </div>

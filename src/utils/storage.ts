@@ -6,10 +6,17 @@ import {
   DEFAULT_HARDWARE_PROFILES,
   getHardwareProfileById,
 } from '../data/hardwareProfiles';
-import { createEmptyInteriorZone, getDefaultMaterialsCatalog } from '../engine';
+import {
+  type CabinetCalculationResult,
+  createEmptyInteriorZone,
+  getDefaultMaterialsCatalog,
+  type HardwareBomLine,
+  type MergedCutListItem,
+} from '../engine';
 import type {
   CabinetConfig,
   CncFace,
+  CncOperation,
   DoorMountType,
   DoorOpeningSide,
   DowelMode,
@@ -81,11 +88,198 @@ export interface SnapPlacementResult {
   guides: SnapGuide[];
 }
 
+export interface OrderEntryProgress {
+  enteredPanels: Record<string, boolean>;
+  enteredCncOps: Record<string, boolean>;
+  enteredHardware: Record<string, boolean>;
+}
+
+export interface OrderEntryProgressStats {
+  enteredPanelsCount: number;
+  totalPanelsCount: number;
+  enteredCncOpsCount: number;
+  totalCncOpsCount: number;
+  enteredHardwareCount: number;
+  totalHardwareCount: number;
+}
+
+export interface CutListCabinetSource {
+  cabinetId: string;
+  cabinetName: string;
+  count: number;
+}
+
 export interface WorkspaceState {
   project: Project;
   hardwareProfiles: HardwareProfile[];
   selectedCabinetId: string;
   cabinetPlacements?: Record<string, CabinetPlacement>;
+  orderEntryProgress?: OrderEntryProgress;
+}
+
+export function createEmptyOrderEntryProgress(): OrderEntryProgress {
+  return {
+    enteredPanels: {},
+    enteredCncOps: {},
+    enteredHardware: {},
+  };
+}
+
+function normalizeBooleanRecord(raw: unknown): Record<string, boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (key && val === true) {
+      out[key] = true;
+    }
+  }
+  return out;
+}
+
+export function normalizeOrderEntryProgress(raw: unknown): OrderEntryProgress {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createEmptyOrderEntryProgress();
+  }
+  const rec = raw as Record<string, unknown>;
+  return {
+    enteredPanels: normalizeBooleanRecord(rec.enteredPanels),
+    enteredCncOps: normalizeBooleanRecord(rec.enteredCncOps),
+    enteredHardware: normalizeBooleanRecord(rec.enteredHardware),
+  };
+}
+
+export function buildStableCncOpKey(op: CncOperation): string {
+  return [
+    op.Plocha,
+    op.Typ,
+    op.Ø ?? '-',
+    op.X,
+    op.Y,
+    op.Z ?? '-',
+    op.Šířka ?? '-',
+    op['d / hl'] ?? '-',
+    op.Hrana ?? '-',
+  ].join('|');
+}
+
+export function buildCncOpProgressKey(
+  panelSignature: string,
+  opIndex: number,
+  op: CncOperation,
+): string {
+  return `${panelSignature}::${opIndex}::${buildStableCncOpKey(op)}`;
+}
+
+export function toggleProgressRecordKey(
+  record: Record<string, boolean>,
+  key: string,
+  checked?: boolean,
+): Record<string, boolean> {
+  const nextChecked = checked ?? !record[key];
+  if (nextChecked) {
+    return { ...record, [key]: true };
+  }
+  if (!record[key]) {
+    return record;
+  }
+  const copy = { ...record };
+  delete copy[key];
+  return copy;
+}
+
+export function countEnteredCncOpsForItem(
+  item: Pick<MergedCutListItem, 'signature' | 'cncOperations'>,
+  enteredCncOps?: Record<string, boolean>,
+): number {
+  if (!enteredCncOps) return 0;
+  let count = 0;
+  item.cncOperations.forEach((op, idx) => {
+    if (enteredCncOps[buildCncOpProgressKey(item.signature, idx, op)]) {
+      count += 1;
+    }
+  });
+  return count;
+}
+
+export function computeOrderEntryProgressStats(
+  cutList: ReadonlyArray<MergedCutListItem>,
+  hardware: ReadonlyArray<HardwareBomLine>,
+  progress?: OrderEntryProgress,
+): OrderEntryProgressStats {
+  const safe = progress ?? createEmptyOrderEntryProgress();
+  let enteredPanelsCount = 0;
+  let enteredCncOpsCount = 0;
+  let totalCncOpsCount = 0;
+
+  for (const item of cutList) {
+    if (safe.enteredPanels[item.signature]) {
+      enteredPanelsCount += 1;
+    }
+    totalCncOpsCount += item.cncOperations.length;
+    enteredCncOpsCount += countEnteredCncOpsForItem(item, safe.enteredCncOps);
+  }
+
+  let enteredHardwareCount = 0;
+  for (const line of hardware) {
+    if (safe.enteredHardware[line.code]) {
+      enteredHardwareCount += 1;
+    }
+  }
+
+  return {
+    enteredPanelsCount,
+    totalPanelsCount: cutList.length,
+    enteredCncOpsCount,
+    totalCncOpsCount,
+    enteredHardwareCount,
+    totalHardwareCount: hardware.length,
+  };
+}
+
+function buildPanelSignatureForSourceMatch(
+  panel: CabinetCalculationResult['panels'][number],
+): string {
+  const edgeSig = `${panel.edges.hrana1Mm}/${panel.edges.hrana2Mm}/${panel.edges.hrana3Mm}/${panel.edges.hrana4Mm}`;
+  const cncSig = panel.cncOperations.map(buildStableCncOpKey).sort().join(';');
+  return `${panel.materialId}|${panel.thicknessMm}|${panel.lengthMm}x${panel.widthMm}|${panel.grainOrientation}|${edgeSig}|${cncSig}`;
+}
+
+export function getCutListCabinetBreakdown(
+  item: Pick<MergedCutListItem, 'signature' | 'cabinetIds' | 'sourcePanelIds'>,
+  cabinets: ReadonlyArray<CabinetCalculationResult>,
+): CutListCabinetSource[] {
+  const cabIdSet = new Set(item.cabinetIds);
+  const sourcePanelIdSet = new Set(item.sourcePanelIds);
+  const out: CutListCabinetSource[] = [];
+
+  for (const cabCalc of cabinets) {
+    if (!cabIdSet.has(cabCalc.cabinet.id)) continue;
+    const cabQty = Math.max(1, cabCalc.quantity);
+    let count = 0;
+    for (const panel of cabCalc.panels) {
+      if (
+        sourcePanelIdSet.has(panel.id) &&
+        buildPanelSignatureForSourceMatch(panel) === item.signature
+      ) {
+        count += panel.quantity * cabQty;
+      }
+    }
+    if (count > 0) {
+      out.push({
+        cabinetId: cabCalc.cabinet.id,
+        cabinetName: cabCalc.cabinet.name,
+        count,
+      });
+    }
+  }
+
+  return out;
+}
+
+export function formatCutListCabinetBreakdown(
+  sources: ReadonlyArray<CutListCabinetSource>,
+): string {
+  return sources.map((s) => `${s.cabinetName} (${s.count}×)`).join(', ');
 }
 
 export function normalizeCabinetRotation(deg?: number): CabinetRotationDeg {
@@ -1414,6 +1608,7 @@ export function createDefaultWorkspaceState(): WorkspaceState {
     hardwareProfiles: mergeHardwareProfiles(),
     selectedCabinetId: project.cabinets[0].id,
     cabinetPlacements: ensureCabinetPlacements(project.cabinets),
+    orderEntryProgress: createEmptyOrderEntryProgress(),
   };
 }
 
@@ -1515,11 +1710,13 @@ export function serializeProjectForExport(
   project: Project,
   hardwareProfiles?: HardwareProfile[],
   cabinetPlacements?: Record<string, CabinetPlacement>,
+  orderEntryProgress?: OrderEntryProgress,
 ): string {
   const payload = {
     ...project,
     ...(hardwareProfiles ? { hardwareProfiles } : {}),
     ...(cabinetPlacements ? { cabinetPlacements } : {}),
+    ...(orderEntryProgress ? { orderEntryProgress } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -1557,6 +1754,7 @@ export function parseImportedProjectJson(rawJson: string): {
   project: Project;
   hardwareProfiles: HardwareProfile[];
   cabinetPlacements: Record<string, CabinetPlacement>;
+  orderEntryProgress: OrderEntryProgress;
 } {
   let parsed: unknown;
   try {
@@ -1618,10 +1816,14 @@ export function parseImportedProjectJson(rawJson: string): {
     parseRawPlacements(record.cabinetPlacements) ??
     parseRawPlacements(projectCandidate.cabinetPlacements);
 
+  const rawProgress =
+    record.orderEntryProgress ?? projectCandidate.orderEntryProgress;
+
   return {
     project,
     hardwareProfiles: mergeHardwareProfiles(rawProfiles),
     cabinetPlacements: ensureCabinetPlacements(normalizedCabinets, rawPlacements),
+    orderEntryProgress: normalizeOrderEntryProgress(rawProgress),
   };
 }
 
@@ -1651,6 +1853,7 @@ export function loadWorkspaceState(): WorkspaceState {
           ? (parsed.selectedCabinetId as string)
           : normalized.project.cabinets[0].id,
         cabinetPlacements: normalized.cabinetPlacements,
+        orderEntryProgress: normalized.orderEntryProgress,
       };
     }
 
@@ -1661,6 +1864,7 @@ export function loadWorkspaceState(): WorkspaceState {
         hardwareProfiles: normalized.hardwareProfiles,
         selectedCabinetId: normalized.project.cabinets[0].id,
         cabinetPlacements: normalized.cabinetPlacements,
+        orderEntryProgress: normalized.orderEntryProgress,
       };
     }
 

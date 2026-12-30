@@ -244,13 +244,16 @@ describe('Cabinet Configurator App UI', () => {
 
     // Open Hardware BOM tab
     fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
-    expect(screen.getByText('M0901956')).toBeInTheDocument();
-    expect(screen.getByText('M0900133')).toBeInTheDocument();
-    expect(screen.getByText('M1200015')).toBeInTheDocument();
-    expect(screen.getAllByText(/Odhad celé desky \+ kování \(s 21% DPH\)/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Celé desky s 21% DPH/i).length).toBeGreaterThan(0);
+    const bomSection = screen.getByLabelText('Seznam kování a materiálový rozpis');
+    expect(within(bomSection).getByText('M0901956')).toBeInTheDocument();
+    expect(within(bomSection).getByText('M0900133')).toBeInTheDocument();
+    expect(within(bomSection).getByText('M1200015')).toBeInTheDocument();
+    expect(
+      within(bomSection).getAllByText(/Odhad celé desky \+ kování \(s 21% DPH\)/i).length,
+    ).toBeGreaterThan(0);
+    expect(within(bomSection).getAllByText(/Celé desky s 21% DPH/i).length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Kopírovat kód M0901956' }));
+    fireEvent.click(within(bomSection).getByRole('button', { name: 'Kopírovat kód M0901956' }));
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('M0901956');
   });
 
@@ -646,15 +649,17 @@ describe('Cabinet Configurator App UI', () => {
 
     // Order Entry tab lists interior panels & System 32 Ø5 rows
     fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
-    expect(screen.getByText('Příčka 1')).toBeInTheDocument();
-    expect(screen.getByText('Pevná police 1')).toBeInTheDocument();
-    expect(screen.getByText('Přestavitelná police 1')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Rozbalit všechna CNC' }));
-    expect(screen.getAllByText('Průchozí').length).toBeGreaterThan(0);
+    const orderSection = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+    expect(within(orderSection).getByText('Příčka 1')).toBeInTheDocument();
+    expect(within(orderSection).getByText('Pevná police 1')).toBeInTheDocument();
+    expect(within(orderSection).getByText('Přestavitelná police 1')).toBeInTheDocument();
+    fireEvent.click(within(orderSection).getByRole('button', { name: 'Rozbalit všechna CNC' }));
+    expect(within(orderSection).getAllByText('Průchozí').length).toBeGreaterThan(0);
 
     // Hardware BOM lists locking shelf pin M0100203 (4 ks) with 21% VAT totals
     fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
-    const pinRow = screen.getByText('M0100203').closest('tr');
+    const bomSection = screen.getByLabelText('Seznam kování a materiálový rozpis');
+    const pinRow = within(bomSection).getByText('M0100203').closest('tr');
     expect(pinRow).not.toBeNull();
     if (pinRow) {
       expect(within(pinRow).getByText('4 ks')).toBeInTheDocument();
@@ -945,28 +950,30 @@ describe('Cabinet Configurator App UI', () => {
 
     // Verify Order Entry lists door & drawer panels under updated materials + CNC rows
     fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    const orderSection = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
     expect(
-      screen.getByRole('heading', { name: /H1145 ST10 Dub Bardolino/i }),
+      within(orderSection).getByRole('heading', { name: /H1145 ST10 Dub Bardolino/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: /DTDL 16 Egger U708 ST9 Světle šedá/i }),
+      within(orderSection).getByRole('heading', { name: /DTDL 16 Egger U708 ST9 Světle šedá/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText('Dvířka')).toBeInTheDocument();
-    expect(screen.getByText(/Čelo zásuvky 1/)).toBeInTheDocument();
-    expect(screen.getByText(/Dno zásuvky 1/)).toBeInTheDocument();
-    expect(screen.getByText(/Záda zásuvky 1/)).toBeInTheDocument();
-    expect(screen.getByText('Záda zásuvky 3')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Rozbalit všechna CNC' }));
-    expect(screen.getAllByText('35').length).toBeGreaterThan(0);
+    expect(within(orderSection).getByText('Dvířka')).toBeInTheDocument();
+    expect(within(orderSection).getByText(/Čelo zásuvky 1/)).toBeInTheDocument();
+    expect(within(orderSection).getByText(/Dno zásuvky 1/)).toBeInTheDocument();
+    expect(within(orderSection).getByText(/Záda zásuvky 1/)).toBeInTheDocument();
+    expect(within(orderSection).getByText('Záda zásuvky 3')).toBeInTheDocument();
+    fireEvent.click(within(orderSection).getByRole('button', { name: 'Rozbalit všechna CNC' }));
+    expect(within(orderSection).getAllByText('35').length).toBeGreaterThan(0);
 
     // Verify Hardware BOM includes hinges, plates, drawer slides, and handles
     fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
-    expect(screen.getByText('M0900296')).toBeInTheDocument();
-    expect(screen.getByText('M0900297')).toBeInTheDocument();
-    expect(screen.getByText('M0900833')).toBeInTheDocument();
-    expect(screen.getByText('M0900149')).toBeInTheDocument();
-    expect(screen.getByText('M0901623')).toBeInTheDocument();
-    expect(screen.getByText('M0900613')).toBeInTheDocument();
+    const bomSection = screen.getByLabelText('Seznam kování a materiálový rozpis');
+    expect(within(bomSection).getByText('M0900296')).toBeInTheDocument();
+    expect(within(bomSection).getByText('M0900297')).toBeInTheDocument();
+    expect(within(bomSection).getByText('M0900833')).toBeInTheDocument();
+    expect(within(bomSection).getByText('M0900149')).toBeInTheDocument();
+    expect(within(bomSection).getByText('M0901623')).toBeInTheDocument();
+    expect(within(bomSection).getByText('M0900613')).toBeInTheDocument();
 
     // Return to Configurator -> Fronts tab and delete all 3 drawers including the last remaining drawer
     fireEvent.click(screen.getByRole('tab', { name: 'Konfigurátor a 2D / CNC náhled' }));
@@ -1117,9 +1124,10 @@ describe('Cabinet Configurator App UI', () => {
 
     // Order Entry tab must show recessed 540 mm depth for Půda & Dno while Bok levý stays 560 mm
     fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
-    const pudaRow = screen.getByText('Půda').closest('tr');
-    const dnoRow = screen.getByText('Dno').closest('tr');
-    const bokLevyRow = screen.getByText('Bok levý').closest('tr');
+    const orderSection = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+    const pudaRow = within(orderSection).getByText('Půda').closest('tr');
+    const dnoRow = within(orderSection).getByText('Dno').closest('tr');
+    const bokLevyRow = within(orderSection).getByText('Bok levý').closest('tr');
     expect(pudaRow).not.toBeNull();
     expect(dnoRow).not.toBeNull();
     expect(bokLevyRow).not.toBeNull();
@@ -1339,5 +1347,242 @@ describe('Cabinet Configurator App UI', () => {
     fireEvent.click(realTexBtn);
     expect(setSvgTech).toHaveAttribute('data-textured-mode', 'textures');
     expect(setSvgTech.querySelectorAll('[data-textured-face="image"]').length).toBeGreaterThan(0);
+  });
+
+  it('persists "Zadáno" checkboxes across reload and JSON export/import, auto-resets changed panels, and filters Order Entry & Hardware BOM', () => {
+    render(<App />);
+
+    // Set quantity=2 so cabinet source breakdown displays 2×
+    fireEvent.change(screen.getByLabelText('Počet ks'), { target: { value: '2' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    const orderSection = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+
+    expect(
+      within(orderSection).getAllByText(/Skříňky: Spodní skříňka 1 \(2×\)/).length,
+    ).toBeGreaterThan(0);
+    expect(within(orderSection).getByText(/Zadáno dílců:/)).toBeInTheDocument();
+
+    // Check Bok levý and Půda as Zadáno
+    const bokCheck = within(orderSection).getByLabelText(
+      'Zadáno dílec Bok levý',
+    ) as HTMLInputElement;
+    const pudaCheck = within(orderSection).getByLabelText('Zadáno dílec Půda') as HTMLInputElement;
+    fireEvent.click(bokCheck);
+    fireEvent.click(pudaCheck);
+    expect(bokCheck.checked).toBe(true);
+    expect(pudaCheck.checked).toBe(true);
+
+    // Expand CNC for Bok levý and tick first 2 CNC operations; verify 9-column copy format stays clean
+    const bokRow = bokCheck.closest('tr')!;
+    fireEvent.click(within(bokRow).getByRole('button', { name: /CNC \(\d+\)/ }));
+    const cncCheckboxes = within(orderSection).getAllByLabelText(/Zadáno CNC Bok levý #/i);
+    expect(cncCheckboxes.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(cncCheckboxes[0]);
+    fireEvent.click(cncCheckboxes[1]);
+    expect(within(bokRow).getByText(/^2\/\d+ CNC$/)).toBeInTheDocument();
+
+    fireEvent.click(
+      within(orderSection).getAllByRole('button', { name: 'Kopírovat všechny CNC řádky' })[0],
+    );
+    const copiedCncText = vi.mocked(navigator.clipboard.writeText).mock.calls.at(-1)?.[0] ?? '';
+    expect(copiedCncText.split('\n')[0].split('\t')).toHaveLength(9);
+
+    // Tick M0901956 in Hardware BOM tab
+    fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
+    const bomSection = screen.getByLabelText('Seznam kování a materiálový rozpis');
+    const hwCheck = within(bomSection).getByLabelText('Zadáno kování M0901956') as HTMLInputElement;
+    fireEvent.click(hwCheck);
+    expect(hwCheck.checked).toBe(true);
+
+    // Reload app from localStorage -> all checked states persist
+    cleanup();
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    const reloadedOrder = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+    expect(
+      (within(reloadedOrder).getByLabelText('Zadáno dílec Bok levý') as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(
+      (within(reloadedOrder).getByLabelText('Zadáno dílec Půda') as HTMLInputElement).checked,
+    ).toBe(true);
+
+    const reloadedBokRow = within(reloadedOrder)
+      .getByLabelText('Zadáno dílec Bok levý')
+      .closest('tr')!;
+    expect(within(reloadedBokRow).getByText(/^2\/\d+ CNC$/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
+    const reloadedBom = screen.getByLabelText('Seznam kování a materiálový rozpis');
+    expect(
+      (within(reloadedBom).getByLabelText('Zadáno kování M0901956') as HTMLInputElement).checked,
+    ).toBe(true);
+
+    // Verify JSON export/import round-trip & backward compatibility for legacy JSON without orderEntryProgress
+    const savedState = loadWorkspaceState();
+    expect(Object.keys(savedState.orderEntryProgress?.enteredPanels ?? {}).length).toBe(2);
+    expect(Object.keys(savedState.orderEntryProgress?.enteredCncOps ?? {}).length).toBe(2);
+    expect(savedState.orderEntryProgress?.enteredHardware.M0901956).toBe(true);
+
+    const exportedJson = serializeProjectForExport(
+      savedState.project,
+      savedState.hardwareProfiles,
+      savedState.cabinetPlacements,
+      savedState.orderEntryProgress,
+    );
+    const reimported = parseImportedProjectJson(exportedJson);
+    expect(reimported.orderEntryProgress).toEqual(savedState.orderEntryProgress);
+
+    const legacyPayload = JSON.parse(exportedJson) as Record<string, unknown>;
+    delete legacyPayload.orderEntryProgress;
+    const legacyImported = parseImportedProjectJson(JSON.stringify(legacyPayload));
+    expect(legacyImported.orderEntryProgress).toEqual({
+      enteredPanels: {},
+      enteredCncOps: {},
+      enteredHardware: {},
+    });
+
+    // Modify cabinet width -> Půda changes signature & auto-resets to unchecked, while Bok levý stays checked!
+    fireEvent.click(screen.getByRole('tab', { name: 'Konfigurátor a 2D / CNC náhled' }));
+    fireEvent.change(screen.getByLabelText('Šířka (mm)'), { target: { value: '750' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    const afterResizeOrder = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+    expect(
+      (within(afterResizeOrder).getByLabelText('Zadáno dílec Půda') as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(
+      (within(afterResizeOrder).getByLabelText('Zadáno dílec Bok levý') as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+
+    // Enable "Skrýt zadané" in OrderEntryTab -> hides checked Bok levý, keeps Půda visible & accurate counter
+    const hideOrderToggle = within(afterResizeOrder).getByLabelText('Skrýt zadané');
+    fireEvent.click(hideOrderToggle);
+    expect(
+      within(afterResizeOrder).queryByLabelText('Zadáno dílec Bok levý'),
+    ).not.toBeInTheDocument();
+    expect(within(afterResizeOrder).getByLabelText('Zadáno dílec Půda')).toBeInTheDocument();
+    expect(within(afterResizeOrder).getByText(/Zadáno dílců:/).textContent).toContain('1 / 6');
+
+    // Reset Order Entry progress -> restores unchecked state & shows Bok levý again when filter cleared
+    fireEvent.click(within(afterResizeOrder).getByRole('button', { name: 'Vynulovat stav zadání' }));
+    fireEvent.click(hideOrderToggle);
+    expect(
+      (within(afterResizeOrder).getByLabelText('Zadáno dílec Bok levý') as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+
+    // Hardware BOM search, category filter, Skrýt zadané, and Vynulovat stav zadání keep totals unchanged
+    fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
+    const bomTab = screen.getByLabelText('Seznam kování a materiálový rozpis');
+    const totalBeforeFilter = within(bomTab)
+      .getByText(/Odhad celé desky \+ kování \(s 21% DPH\)/i)
+      .closest('div')!
+      .parentElement!.textContent;
+
+    fireEvent.change(within(bomTab).getByLabelText('Hledat kování'), {
+      target: { value: 'M0901956' },
+    });
+    fireEvent.change(within(bomTab).getByLabelText('Filtr kategorie kování'), {
+      target: { value: 'Spojovací kování a materiál' },
+    });
+    expect(within(bomTab).getByText('M0901956')).toBeInTheDocument();
+    expect(within(bomTab).queryByText('M0900133')).not.toBeInTheDocument();
+    const totalDuringFilter = within(bomTab)
+      .getByText(/Odhad celé desky \+ kování \(s 21% DPH\)/i)
+      .closest('div')!
+      .parentElement!.textContent;
+    expect(totalDuringFilter).toBe(totalBeforeFilter);
+
+    fireEvent.change(within(bomTab).getByLabelText('Hledat kování'), { target: { value: '' } });
+    fireEvent.change(within(bomTab).getByLabelText('Filtr kategorie kování'), {
+      target: { value: 'ALL' },
+    });
+
+    const hideHwToggle = within(bomTab).getByLabelText('Skrýt zadané');
+    fireEvent.click(hideHwToggle);
+    expect(within(bomTab).queryByText('M0901956')).not.toBeInTheDocument();
+    expect(within(bomTab).getByText('M0900133')).toBeInTheDocument();
+    expect(within(bomTab).getByText(/Zadáno kování:/).parentElement?.textContent).toContain('1 /');
+
+    fireEvent.click(within(bomTab).getByRole('button', { name: 'Vynulovat stav zadání' }));
+    fireEvent.click(hideHwToggle);
+    expect(
+      (within(bomTab).getByLabelText('Zadáno kování M0901956') as HTMLInputElement).checked,
+    ).toBe(false);
+  });
+
+  it('renders ink-friendly WorkshopPrintSheet with all 4 sections and triggers window.print() via Tisk dokumentace', () => {
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText('Název projektu'), {
+      target: { value: 'Kuchyň Brno' },
+    });
+    fireEvent.change(screen.getByLabelText('Poznámka k zakázce'), {
+      target: { value: 'Montáž v pátek ráno' },
+    });
+    fireEvent.change(screen.getByLabelText('Počet ks'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Přidat skříňku' }));
+
+    // Trigger Tisk dokumentace from header
+    fireEvent.click(screen.getAllByRole('button', { name: 'Tisk dokumentace' })[0]);
+    expect(printSpy).toHaveBeenCalledTimes(1);
+
+    // Interactive shell uses print:hidden and WorkshopPrintSheet uses hidden print:block
+    const printSheet = screen.getByLabelText('Tisková dílenská dokumentace');
+    expect(printSheet).toHaveClass('hidden', 'print:block');
+    expect(printSheet.previousElementSibling).toHaveClass('print:hidden');
+
+    // 1. Přehled projektu a skříněk
+    expect(
+      within(printSheet).getByRole('heading', { name: 'Kuchyň Brno' }),
+    ).toBeInTheDocument();
+    expect(within(printSheet).getByText(/Montáž v pátek ráno/)).toBeInTheDocument();
+    expect(
+      within(printSheet).getByRole('heading', { name: '1. Přehled projektu a skříněk' }),
+    ).toBeInTheDocument();
+    expect(within(printSheet).getAllByText('Spodní skříňka 1').length).toBeGreaterThan(0);
+    expect(within(printSheet).getAllByText('Spodní skříňka 2').length).toBeGreaterThan(0);
+
+    // 2. Nářezový plán a ABS hrany
+    expect(
+      within(printSheet).getByRole('heading', { name: '2. Nářezový plán a ABS hrany' }),
+    ).toBeInTheDocument();
+    expect(within(printSheet).getAllByText('☐').length).toBeGreaterThan(0);
+    expect(
+      within(printSheet).getAllByText(/Spodní skříňka 1 \(2×\), Spodní skříňka 2 \(1×\)/).length,
+    ).toBeGreaterThan(0);
+
+    // 3. CNC výrobní karty (non-interactive printMode SVG + 9-column CNC table)
+    expect(
+      within(printSheet).getByRole('heading', { name: /3\. CNC výrobní karty/ }),
+    ).toBeInTheDocument();
+    expect(within(printSheet).getAllByTestId('cnc-print-face-view-Horní').length).toBeGreaterThan(
+      0,
+    );
+    expect(within(printSheet).getAllByTestId('cnc-print-face-view-Spodní').length).toBeGreaterThan(
+      0,
+    );
+    for (const col of ['Plocha', 'Typ', 'Ø', 'X', 'Y', 'Z', 'Šířka', 'd / hl', 'Hrana']) {
+      expect(within(printSheet).getAllByRole('columnheader', { name: col }).length).toBeGreaterThan(
+        0,
+      );
+    }
+
+    // 4. Seznam kování a materiálový rozpis
+    expect(
+      within(printSheet).getByRole('heading', {
+        name: '4. Seznam kování a materiálový rozpis',
+      }),
+    ).toBeInTheDocument();
+    expect(within(printSheet).getByText('M0901956')).toBeInTheDocument();
+    expect(within(printSheet).getByText('Rozpis deskového materiálu')).toBeInTheDocument();
+    expect(within(printSheet).getByText('Rozpis ABS hran (bm)')).toBeInTheDocument();
+
+    printSpy.mockRestore();
   });
 });
