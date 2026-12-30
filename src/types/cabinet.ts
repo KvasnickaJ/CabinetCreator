@@ -479,6 +479,8 @@ export interface CabinetConfig {
   backMaterialId: number;
   /** Optional 16 mm DTDL material ID for Dno zásuvky & Záda zásuvky (defaults to profile.defaultDrawerMaterialId = 32). */
   drawerMaterialId?: number;
+  /** Optional per-panel material overrides keyed by panelKey (e.g. 'bok-pravy', 'puda', 'pricka-1', 'dvirka-1-leva'). */
+  panelMaterialOverrides?: Partial<Record<string, number>>;
   baseMode: BaseMode;
   bottomMode?: BottomMode;
   /** Independent per-side outer carcass framing ('naložená' recessed vs 'vložená' full-depth). */

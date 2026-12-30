@@ -56,6 +56,7 @@ interface RenderBoxItem {
   cabinetId?: string;
   instanceId?: string;
   panelId?: string;
+  materialId?: number;
   label: string;
   title: string;
   box: Box3D;
@@ -115,6 +116,7 @@ interface BspQuad {
   cabinetId?: string;
   instanceId?: string;
   panelId?: string;
+  materialId?: number;
   title: string;
   textureMeta?: QuadTextureMeta;
 }
@@ -325,6 +327,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       cabinetId: item.cabinetId,
       instanceId: item.instanceId,
       panelId: item.panelId,
+      materialId: item.materialId,
       title: item.title,
       textureMeta: metaX,
     },
@@ -344,6 +347,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       cabinetId: item.cabinetId,
       instanceId: item.instanceId,
       panelId: item.panelId,
+      materialId: item.materialId,
       title: item.title,
       textureMeta: metaX,
     },
@@ -363,6 +367,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       cabinetId: item.cabinetId,
       instanceId: item.instanceId,
       panelId: item.panelId,
+      materialId: item.materialId,
       title: item.title,
       textureMeta: metaY,
     },
@@ -382,6 +387,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       cabinetId: item.cabinetId,
       instanceId: item.instanceId,
       panelId: item.panelId,
+      materialId: item.materialId,
       title: item.title,
       textureMeta: metaY,
     },
@@ -401,6 +407,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       cabinetId: item.cabinetId,
       instanceId: item.instanceId,
       panelId: item.panelId,
+      materialId: item.materialId,
       title: item.title,
       textureMeta: metaZ,
     },
@@ -420,6 +427,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       cabinetId: item.cabinetId,
       instanceId: item.instanceId,
       panelId: item.panelId,
+      materialId: item.materialId,
       title: item.title,
       textureMeta: metaZ,
     },
@@ -581,16 +589,19 @@ function buildVisualBoxForPanel(
     return b;
   }
 
-  const tC = calculation.carcassMaterial.thicknessMm;
+  const tLeft = calculation.geometry.tLeft ?? calculation.carcassMaterial.thicknessMm;
+  const tRight = calculation.geometry.tRight ?? calculation.carcassMaterial.thicknessMm;
+  const tBottom = calculation.geometry.tBottom ?? calculation.carcassMaterial.thicknessMm;
+  const tTop = calculation.geometry.tTop ?? calculation.carcassMaterial.thicknessMm;
   const W = calculation.geometry.outerWidthMm;
   const H = calculation.geometry.outerHeightMm;
   const hPlinth = calculation.geometry.plinthHeightMm;
-  const yTopLimit = calculation.geometry.topHasBackGroove ? H - tC : H;
+  const yTopLimit = calculation.geometry.topHasBackGroove ? H - tTop : H;
 
   return {
-    minX: Math.max(b.minX, tC),
-    maxX: Math.min(b.maxX, W - tC),
-    minY: Math.max(b.minY, hPlinth + tC),
+    minX: Math.max(b.minX, tLeft),
+    maxX: Math.min(b.maxX, W - tRight),
+    minY: Math.max(b.minY, hPlinth + tBottom),
     maxY: Math.min(b.maxY, yTopLimit),
     minZ: b.minZ,
     maxZ: b.maxZ,
@@ -808,6 +819,7 @@ function buildCabinetRenderBoxes(
       cabinetId: cabinet.id,
       instanceId: resolvedInstanceId,
       panelId: panel.id,
+      materialId: panel.materialId,
       label: panel.name,
       title: `${resolvedLabel} · ${panel.name}: ${panel.lengthMm} × ${panel.widthMm} × ${panel.thicknessMm} mm (${panelMaterial.name})`,
       box: transformBoxByPlacement(buildVisualBoxForPanel(panel, calculation), W, D, placement),
@@ -855,12 +867,13 @@ function buildCabinetRenderBoxes(
 
   if (cabinet.baseMode === 'nozky' && hPlinth > 0) {
     const legHalf = 14;
-    const tC = calculation.carcassMaterial.thicknessMm;
+    const soklPanel = panels.find((p) => p.role === 'sokl');
+    const tSokl = soklPanel?.thicknessMm ?? calculation.carcassMaterial.thicknessMm;
     const xLeft = Math.min(70, W * 0.16);
     const xRight = Math.max(W - 70, W * 0.84);
     const zBack = Math.max(45, D * 0.12);
     const maxZBehindSokl = cabinet.plinth.includeFrontPlinthBoard
-      ? D - cabinet.plinth.frontRecessMm - tC - legHalf - 4
+      ? D - cabinet.plinth.frontRecessMm - tSokl - legHalf - 4
       : D - 30;
     const zFront = Math.max(
       zBack + 30,
@@ -2337,6 +2350,8 @@ function Cabinet3DOrbitView({
           return (
             <g
               key={q.id}
+              data-panel-id={q.panelId}
+              data-panel-material-id={q.materialId}
               onClick={(e) => {
                 e.stopPropagation();
                 if (!isDragging && q.panelId) {
@@ -3337,6 +3352,8 @@ export function SetAssemblyPreview({
             return (
               <g
                 key={q.id}
+                data-panel-id={q.panelId}
+                data-panel-material-id={q.materialId}
                 onPointerDown={(e) => {
                   const targetInstance = q.instanceId ?? q.cabinetId;
                   if (targetInstance) {
@@ -3470,7 +3487,8 @@ function TechnicalDrawing2D({
   const H = Math.max(100, geometry.outerHeightMm);
   const D = Math.max(100, geometry.outerDepthMm);
   const hPlinth = geometry.plinthHeightMm;
-  const tC = carcassMaterial.thicknessMm;
+  const tLeft = geometry.tLeft ?? carcassMaterial.thicknessMm;
+  const tRight = geometry.tRight ?? carcassMaterial.thicknessMm;
 
   const sheetW = 920;
   const sheetH = 540;
@@ -3890,6 +3908,8 @@ function TechnicalDrawing2D({
                   stroke={getPanelStroke(panel, isSelected)}
                   strokeWidth={isSelected ? 2 : 1.1}
                   strokeDasharray={isBack ? '4 2' : undefined}
+                  data-panel-id={panel.id}
+                  data-panel-material-id={panel.materialId}
                   data-textured-2d={showTextures && isBroadFrontFace ? 'true' : undefined}
                 />
                 {isGlossy && (
@@ -4197,12 +4217,12 @@ function TechnicalDrawing2D({
             {W}
           </text>
 
-          {W > 2 * tC && zones.length <= 1 && (
+          {W > tLeft + tRight && zones.length <= 1 && (
             <>
               <line
-                x1={frontOriginX + tC * sharedScale}
+                x1={frontOriginX + tLeft * sharedScale}
                 y1={frontOriginY + frontBoxH * 0.45}
-                x2={frontOriginX + (W - tC) * sharedScale}
+                x2={frontOriginX + (W - tRight) * sharedScale}
                 y2={frontOriginY + frontBoxH * 0.45}
                 stroke="#475569"
                 strokeWidth="0.8"
@@ -4225,7 +4245,7 @@ function TechnicalDrawing2D({
                 fontWeight="600"
                 fill="#334155"
               >
-                sv. {Math.round(W - 2 * tC)}
+                sv. {Math.round(W - tLeft - tRight)}
               </text>
             </>
           )}
@@ -4420,6 +4440,8 @@ function TechnicalDrawing2D({
                   stroke={getPanelStroke(panel, isSelected)}
                   strokeWidth={isSelected ? 2 : isVerticalDivider ? 0.9 : 1.1}
                   strokeDasharray={isSide ? '6 3' : isVerticalDivider ? '3 3' : undefined}
+                  data-panel-id={panel.id}
+                  data-panel-material-id={panel.materialId}
                 />
                 {!isSide && !isVerticalDivider && !isAdjShelf && (
                   <rect

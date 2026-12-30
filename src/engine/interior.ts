@@ -27,7 +27,7 @@ import type {
   System32Config,
   ZoneShelfItem,
 } from '../types/cabinet';
-import type { CarcassGeometrySummary } from './carcass';
+import { type CarcassGeometrySummary, resolvePanelMaterialOverride } from './carcass';
 import {
   type Box3D,
   type CalculatedPanel,
@@ -88,6 +88,7 @@ export interface BuildInteriorParams {
   carcassPanels: CalculatedPanel[];
   geometry: CarcassGeometrySummary;
   carcassMaterial: MaterialItem;
+  materialsCatalog?: MaterialItem[];
   profile: HardwareProfile;
 }
 
@@ -525,17 +526,17 @@ function instantiateInteriorPanel(params: {
 
 function computeSplitSpans(params: {
   totalSpan: number;
-  thicknessMm: number;
+  dividerThicknesses: number[];
   childCount: number;
   sizingMode: SplitSizingMode;
   sizes: number[];
 }): { spans: number[]; overflow: boolean } {
-  const { totalSpan, thicknessMm, childCount, sizingMode, sizes } = params;
+  const { totalSpan, dividerThicknesses, childCount, sizingMode, sizes } = params;
   if (childCount <= 1) {
     return { spans: [roundMm(totalSpan)], overflow: totalSpan <= 0 };
   }
 
-  const dividersTotal = (childCount - 1) * thicknessMm;
+  const dividersTotal = dividerThicknesses.reduce((sum, t) => sum + t, 0);
   const availSpan = roundMm(totalSpan - dividersTotal);
   if (availSpan <= 0) {
     return { spans: [], overflow: true };
@@ -891,7 +892,7 @@ interface WallContext {
  * - Aggregates shelf-pin SKU quantities (`M0100121` / `M0100203`) and interior joinery hardware counts
  */
 export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildResult {
-  const { cabinet, carcassPanels, geometry, carcassMaterial, profile } = params;
+  const { cabinet, carcassPanels, geometry, carcassMaterial, materialsCatalog, profile } = params;
 
   const byKey = new Map<string, CalculatedPanel>();
   for (const panel of carcassPanels) {
@@ -907,11 +908,10 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
   const trnozZadni = byKey.get('trnoz-zadni') ?? null;
   const zada = byKey.get('zada') ?? null;
 
-  const tC = carcassMaterial.thicknessMm;
-  const minX = bokLevy ? bokLevy.bounds3D.maxX : tC;
-  const maxX = bokPravy ? bokPravy.bounds3D.minX : roundMm(cabinet.widthMm - tC);
-  const minY = dno ? dno.bounds3D.maxY : roundMm(geometry.plinthHeightMm + tC);
-  const maxY = puda ? puda.bounds3D.minY : roundMm(cabinet.heightMm - tC);
+  const minX = bokLevy ? bokLevy.bounds3D.maxX : geometry.tLeft;
+  const maxX = bokPravy ? bokPravy.bounds3D.minX : roundMm(cabinet.widthMm - geometry.tRight);
+  const minY = dno ? dno.bounds3D.maxY : roundMm(geometry.plinthHeightMm + geometry.tBottom);
+  const maxY = puda ? puda.bounds3D.minY : roundMm(cabinet.heightMm - geometry.tTop);
 
   const rearGrooveFrontZ = geometry.hasBackGrooveOrRabbet
     ? roundMm(geometry.backCenterlineZMm + geometry.backCutWidthZMm / 2)
@@ -1014,9 +1014,17 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
         return;
       }
 
+      const dividerKeys = Array.from(
+        { length: childCount - 1 },
+        (_, idx) => `pricka-${verticalDividerCounter + idx + 1}`,
+      );
+      const dividerMaterials = dividerKeys.map((key) =>
+        resolvePanelMaterialOverride(cabinet, key, carcassMaterial, materialsCatalog),
+      );
+
       const { spans, overflow } = computeSplitSpans({
         totalSpan: clearW,
-        thicknessMm: tC,
+        dividerThicknesses: dividerMaterials.map((m) => m.thicknessMm),
         childCount,
         sizingMode: node.sizingMode,
         sizes: node.sizes,
@@ -1046,6 +1054,8 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
           verticalDividerCounter += 1;
           const panelKey = `pricka-${verticalDividerCounter}`;
           const divName = `Příčka ${verticalDividerCounter}`;
+          const divMat = dividerMaterials[i];
+          const tDiv = divMat.thicknessMm;
           const xDiv = childMaxX;
 
           const divider = instantiateInteriorPanel({
@@ -1054,7 +1064,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
             role: 'pricka',
             isVerticalCanonical: true,
             name: divName,
-            material: carcassMaterial,
+            material: divMat,
             baseOrigin: vec3(xDiv, bounds.minY, bounds.minZ),
             axisU: WORLD_POS_Y,
             spanU: clearH,
@@ -1076,7 +1086,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
           dividerPanels.push(divider);
 
           const jointOverride = node.dividerJointOverrides?.[i];
-          const xMid = roundMm(xDiv + tC / 2);
+          const xMid = roundMm(xDiv + tDiv / 2);
 
           // Bottom seam of vertical divider -> bottomWall (Dno or Pevná přepážka)
           if (walls.bottomWall) {
@@ -1131,7 +1141,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
             }
           });
 
-          cursorX = roundMm(xDiv + tC);
+          cursorX = roundMm(xDiv + tDiv);
         }
       }
 
@@ -1170,9 +1180,17 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
         return;
       }
 
+      const dividerKeys = Array.from(
+        { length: childCount - 1 },
+        (_, idx) => `pevna-prepazka-${horizontalDividerCounter + idx + 1}`,
+      );
+      const dividerMaterials = dividerKeys.map((key) =>
+        resolvePanelMaterialOverride(cabinet, key, carcassMaterial, materialsCatalog),
+      );
+
       const { spans, overflow } = computeSplitSpans({
         totalSpan: clearH,
-        thicknessMm: tC,
+        dividerThicknesses: dividerMaterials.map((m) => m.thicknessMm),
         childCount,
         sizingMode: node.sizingMode,
         sizes: node.sizes,
@@ -1201,6 +1219,8 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
           horizontalDividerCounter += 1;
           const panelKey = `pevna-prepazka-${horizontalDividerCounter}`;
           const divName = `Pevná přepážka ${horizontalDividerCounter}`;
+          const divMat = dividerMaterials[i];
+          const tDiv = divMat.thicknessMm;
           const yDiv = childMaxY;
 
           const divider = instantiateInteriorPanel({
@@ -1209,7 +1229,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
             role: 'pricka',
             isVerticalCanonical: false,
             name: divName,
-            material: carcassMaterial,
+            material: divMat,
             baseOrigin: vec3(bounds.minX, yDiv, bounds.maxZ),
             axisU: WORLD_POS_X,
             spanU: clearW,
@@ -1231,7 +1251,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
           dividerPanels.push(divider);
 
           const jointOverride = node.dividerJointOverrides?.[i];
-          const yMid = roundMm(yDiv + tC / 2);
+          const yMid = roundMm(yDiv + tDiv / 2);
 
           if (walls.leftWall) {
             const zMinSeam = Math.max(divider.bounds3D.minZ, walls.leftWall.bounds3D.minZ);
@@ -1271,7 +1291,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
             }
           }
 
-          cursorY = roundMm(yDiv + tC);
+          cursorY = roundMm(yDiv + tDiv);
         }
       }
 
@@ -1308,25 +1328,52 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
     let fixedCount = 0;
     let adjustableCount = 0;
 
-    const autoEvenShelves = node.shelves.filter((s) => s.positionMode === 'auto-even');
-    const autoEvenCount = autoEvenShelves.length;
+    let previewFixedCounter = fixedShelfCounter;
+    let previewAdjustableCounter = adjustableShelfCounter;
+    const shelfEntries = node.shelves.map((shelfItem) => {
+      const previewKey =
+        shelfItem.kind === 'fixed'
+          ? `pevna-police-${(previewFixedCounter += 1)}`
+          : `prestavitelna-police-${(previewAdjustableCounter += 1)}`;
+      const shelfMat = resolvePanelMaterialOverride(
+        cabinet,
+        previewKey,
+        carcassMaterial,
+        materialsCatalog,
+      );
+      return { shelfItem, shelfMat };
+    });
+
+    const autoEvenEntries = shelfEntries.filter(
+      (entry) => entry.shelfItem.positionMode === 'auto-even',
+    );
+    const autoEvenCount = autoEvenEntries.length;
+    const autoEvenThicknessTotal = autoEvenEntries.reduce(
+      (sum, entry) => sum + entry.shelfMat.thicknessMm,
+      0,
+    );
     const autoEvenGap =
-      autoEvenCount > 0 ? (clearH - autoEvenCount * tC) / (autoEvenCount + 1) : 0;
+      autoEvenCount > 0 ? (clearH - autoEvenThicknessTotal) / (autoEvenCount + 1) : 0;
 
     let autoEvenIdx = 0;
-    for (const shelfItem of node.shelves) {
+    let autoEvenPriorThickness = 0;
+    for (const { shelfItem, shelfMat } of shelfEntries) {
+      const tShelf = shelfMat.thicknessMm;
       let yBottom: number;
       if (shelfItem.positionMode === 'from-bottom-mm') {
         yBottom = roundMm(bounds.minY + (shelfItem.positionMm ?? 0));
       } else if (shelfItem.positionMode === 'ratio') {
         const clampedRatio = Math.max(0.05, Math.min(0.95, shelfItem.ratio ?? 0.5));
-        yBottom = roundMm(bounds.minY + clampedRatio * (clearH - tC));
+        yBottom = roundMm(bounds.minY + clampedRatio * (clearH - tShelf));
       } else {
-        yBottom = roundMm(bounds.minY + (autoEvenIdx + 1) * autoEvenGap + autoEvenIdx * tC);
+        yBottom = roundMm(
+          bounds.minY + (autoEvenIdx + 1) * autoEvenGap + autoEvenPriorThickness,
+        );
         autoEvenIdx += 1;
+        autoEvenPriorThickness += tShelf;
       }
 
-      if (yBottom < bounds.minY - EPS || yBottom + tC > bounds.maxY + EPS) {
+      if (yBottom < bounds.minY - EPS || yBottom + tShelf > bounds.maxY + EPS) {
         issues.push({
           code: 'PANEL_INVALID_DIMENSIONS',
           severity: 'error',
@@ -1341,6 +1388,12 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
         fixedCount += 1;
         const panelKey = `pevna-police-${fixedShelfCounter}`;
         const shelfName = `Pevná police ${fixedShelfCounter}`;
+        const resolvedFixedMat = resolvePanelMaterialOverride(
+          cabinet,
+          panelKey,
+          carcassMaterial,
+          materialsCatalog,
+        );
 
         const shelfPanel = instantiateInteriorPanel({
           cabinet,
@@ -1348,7 +1401,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
           role: 'police',
           isVerticalCanonical: false,
           name: shelfName,
-          material: carcassMaterial,
+          material: resolvedFixedMat,
           baseOrigin: vec3(bounds.minX, yBottom, bounds.maxZ),
           axisU: WORLD_POS_X,
           spanU: clearW,
@@ -1369,7 +1422,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
         panels.push(shelfPanel);
         zoneShelfPanelIds.push(shelfPanel.id);
 
-        const yMid = roundMm(yBottom + tC / 2);
+        const yMid = roundMm(yBottom + resolvedFixedMat.thicknessMm / 2);
 
         if (walls.leftWall) {
           const zMinSeam = Math.max(shelfPanel.bounds3D.minZ, walls.leftWall.bounds3D.minZ);
@@ -1414,6 +1467,12 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
         adjustableCount += 1;
         const panelKey = `prestavitelna-police-${adjustableShelfCounter}`;
         const shelfName = `Přestavitelná police ${adjustableShelfCounter}`;
+        const resolvedAdjMat = resolvePanelMaterialOverride(
+          cabinet,
+          panelKey,
+          carcassMaterial,
+          materialsCatalog,
+        );
 
         const sideClearance = Math.max(
           0,
@@ -1447,7 +1506,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
           role: 'police',
           isVerticalCanonical: false,
           name: shelfName,
-          material: carcassMaterial,
+          material: resolvedAdjMat,
           baseOrigin: vec3(
             roundMm(bounds.minX + sideClearance),
             yBottom,

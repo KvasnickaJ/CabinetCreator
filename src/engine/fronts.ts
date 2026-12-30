@@ -38,7 +38,11 @@ import type {
   ZoneDrawersConfig,
   ZoneFrontConfig,
 } from '../types/cabinet';
-import { hasAnyFramingWall, normalizeOuterCarcassFrontFraming } from './carcass';
+import {
+  hasAnyFramingWall,
+  normalizeOuterCarcassFrontFraming,
+  resolvePanelMaterialOverride,
+} from './carcass';
 import {
   type Box3D,
   type CalculatedPanel,
@@ -1305,8 +1309,11 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
 
     if (front.kind === 'doors') {
       doorZoneCounter += 1;
-      const doorMat = resolveMaterialOrFallback(front.materialId, frontMaterial, materialsCatalog);
-      const tFront = doorMat.thicknessMm;
+      const zoneDoorMat = resolveMaterialOrFallback(
+        front.materialId,
+        frontMaterial,
+        materialsCatalog,
+      );
 
       interface DoorLeafSpec {
         panelKey: string;
@@ -1367,6 +1374,13 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
         .filter((p): p is CalculatedPanel => Boolean(p));
 
       for (const leaf of leafSpecs) {
+        const leafMat = resolvePanelMaterialOverride(
+          cabinet,
+          leaf.panelKey,
+          zoneDoorMat,
+          materialsCatalog,
+        );
+        const tFront = leafMat.thicknessMm;
         const leafWidth = roundMm(leaf.leafMaxX - leaf.leafMinX);
         const isInset = leaf.hingedOverlay === 'vložená';
         const useFramedPlane = anyFramingWall || isInset;
@@ -1380,7 +1394,7 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
           role: 'dvirka',
           isVerticalCanonical: true,
           name: leaf.name,
-          material: doorMat,
+          material: leafMat,
           baseOrigin: vec3(leaf.leafMinX, outerMinY, zOuterFace),
           axisU: WORLD_POS_Y,
           spanU: totalFrontHeight,
@@ -1561,16 +1575,16 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
       drawerMaterial,
       materialsCatalog,
     );
-    const tFront = drawerFrontMat.thicknessMm;
-    const tDrawer = drawerBoxMat.thicknessMm;
+    const tDrawerZone = drawerBoxMat.thicknessMm;
     const zoneLabel = zone.label ?? zone.id;
 
-    if (front.system === 'strongbox' && Math.abs(tDrawer - 16) > EPS) {
+    const zoneBoxWarnedNot16 = front.system === 'strongbox' && Math.abs(tDrawerZone - 16) > EPS;
+    if (zoneBoxWarnedNot16) {
       issues.push({
         code: 'DRAWER_BOARD_NOT_16MM',
         severity: 'warning',
         cabinetId: cabinet.id,
-        message: `Systém StrongBox v zóně „${zoneLabel}“ vyžaduje 16 mm materiál pro dno a záda zásuvky, ale zvolený materiál „${drawerBoxMat.name}“ má tloušťku ${tDrawer} mm.`,
+        message: `Systém StrongBox v zóně „${zoneLabel}“ vyžaduje 16 mm materiál pro dno a záda zásuvky, ale zvolený materiál „${drawerBoxMat.name}“ má tloušťku ${tDrawerZone} mm.`,
       });
     }
 
@@ -1579,11 +1593,6 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
 
     const isInset = front.overlays.left === 'vložená' && front.overlays.right === 'vložená';
     const useFramedPlane = anyFramingWall || isInset;
-    const zOuterFace = useFramedPlane
-      ? roundMm(cabinet.depthMm)
-      : roundMm(cabinet.depthMm + DEFAULT_FRONT_BUFFER_Z_MM + tFront);
-    const zBoxFront = roundMm(zOuterFace - tFront - DEFAULT_FRONT_BUFFER_Z_MM);
-    const availableDepthMm = roundMm(zBoxFront - zone.bounds3D.minZ);
 
     const totalVerticalGaps = (drawerCount - 1) * gapMm;
     const availFrontsHeight = roundMm(totalFrontHeight - totalVerticalGaps);
@@ -1648,14 +1657,26 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
 
       // 1. Outer decorative drawer front ('Čelo zásuvky')
       const frontPanelKey = `celo-zasuvky-${globalDrawerCounter}`;
+      const celoMat = resolvePanelMaterialOverride(
+        cabinet,
+        frontPanelKey,
+        drawerFrontMat,
+        materialsCatalog,
+      );
+      const celoZOuterFace = useFramedPlane
+        ? roundMm(cabinet.depthMm)
+        : roundMm(cabinet.depthMm + DEFAULT_FRONT_BUFFER_Z_MM + celoMat.thicknessMm);
+      const zBoxFront = roundMm(celoZOuterFace - celoMat.thicknessMm - DEFAULT_FRONT_BUFFER_Z_MM);
+      const availableDepthMm = roundMm(zBoxFront - zone.bounds3D.minZ);
+
       const celoPanel = instantiateFrontPanel({
         cabinet,
         panelKey: frontPanelKey,
         role: 'celo-zasuvky',
         isVerticalCanonical: false,
         name: `Čelo zásuvky${drawerSuffix}`,
-        material: drawerFrontMat,
-        baseOrigin: vec3(outerMinX, frontMaxY, zOuterFace),
+        material: celoMat,
+        baseOrigin: vec3(outerMinX, frontMaxY, celoZOuterFace),
         axisU: WORLD_POS_X,
         spanU: totalFrontWidth,
         axisV: WORLD_NEG_Y,
@@ -1756,13 +1777,19 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
 
       // Dno zásuvky (0 mm ABS on all 4 hidden edges by default)
       const dnoPanelKey = `dno-zasuvky-${globalDrawerCounter}`;
+      const dnoBoxMat = resolvePanelMaterialOverride(
+        cabinet,
+        dnoPanelKey,
+        drawerBoxMat,
+        materialsCatalog,
+      );
       const dnoPanel = instantiateFrontPanel({
         cabinet,
         panelKey: dnoPanelKey,
         role: 'dno-zasuvky',
         isVerticalCanonical: false,
         name: `Dno zásuvky${drawerSuffix}`,
-        material: drawerBoxMat,
+        material: dnoBoxMat,
         baseOrigin: vec3(roundMm(xZoneCenter - bottomWidthMm / 2), yBottomMin, zBoxRear),
         axisU: WORLD_POS_Z,
         spanU: bottomLengthMm,
@@ -1783,16 +1810,22 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
 
       // Záda zásuvky (0.45 mm ABS on exposed top edge by default)
       const zadaPanelKey = `zada-zasuvky-${globalDrawerCounter}`;
+      const zadaBoxMat = resolvePanelMaterialOverride(
+        cabinet,
+        zadaPanelKey,
+        drawerBoxMat,
+        materialsCatalog,
+      );
       const zadaPanel = instantiateFrontPanel({
         cabinet,
         panelKey: zadaPanelKey,
         role: 'zada-zasuvky',
         isVerticalCanonical: false,
         name: `Záda zásuvky${drawerSuffix}`,
-        material: drawerBoxMat,
+        material: zadaBoxMat,
         baseOrigin: vec3(
           roundMm(xZoneCenter - backWidthMm / 2),
-          roundMm(yBottomMin + tDrawer),
+          roundMm(yBottomMin + dnoBoxMat.thicknessMm),
           zBoxRear,
         ),
         axisU: WORLD_POS_X,
@@ -1811,6 +1844,29 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
         },
       });
       panels.push(zadaPanel);
+
+      if (front.system === 'strongbox' && !zoneBoxWarnedNot16) {
+        if (Math.abs(dnoBoxMat.thicknessMm - 16) > EPS) {
+          issues.push({
+            code: 'DRAWER_BOARD_NOT_16MM',
+            severity: 'warning',
+            cabinetId: cabinet.id,
+            panelId: dnoPanel.id,
+            panelName: dnoPanel.name,
+            message: `Systém StrongBox vyžaduje 16 mm materiál pro „${dnoPanel.name}“, ale zvolený materiál „${dnoBoxMat.name}“ má tloušťku ${dnoBoxMat.thicknessMm} mm.`,
+          });
+        }
+        if (Math.abs(zadaBoxMat.thicknessMm - 16) > EPS) {
+          issues.push({
+            code: 'DRAWER_BOARD_NOT_16MM',
+            severity: 'warning',
+            cabinetId: cabinet.id,
+            panelId: zadaPanel.id,
+            panelName: zadaPanel.name,
+            message: `Systém StrongBox vyžaduje 16 mm materiál pro „${zadaPanel.name}“, ale zvolený materiál „${zadaBoxMat.name}“ má tloušťku ${zadaBoxMat.thicknessMm} mm.`,
+          });
+        }
+      }
 
       // 5. Carcass rail mounting holes (Ø5 mm, 11 mm blind, 37 mm [+ inset], 32 mm pitch)
       const railY = roundMm(

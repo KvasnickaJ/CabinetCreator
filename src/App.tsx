@@ -40,6 +40,19 @@ import {
 
 type MainTab = 'configurator' | 'order' | 'bom';
 type CanvasMode = 'overview' | 'set' | 'cnc';
+type MaterialPickerTarget =
+  | 'carcass'
+  | 'front'
+  | 'back'
+  | 'drawer'
+  | {
+      kind: 'panel';
+      panelKey: string;
+      panelName: string;
+      currentMaterialId: number;
+      inheritedMaterialId: number;
+      suggestedThicknessMm?: number;
+    };
 
 export default function App() {
   const materials = useMemo(() => getDefaultMaterialsCatalog(), []);
@@ -53,9 +66,9 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('cabinet');
   const [selectedPanelId, setSelectedPanelId] = useState<string>('');
   const [selectedZoneId, setSelectedZoneId] = useState<string>('zone-root');
-  const [materialPickerTarget, setMaterialPickerTarget] = useState<
-    'carcass' | 'front' | 'back' | 'drawer' | null
-  >(null);
+  const [materialPickerTarget, setMaterialPickerTarget] = useState<MaterialPickerTarget | null>(
+    null,
+  );
   const [hideFronts, setHideFronts] = useState(false);
   const [showTextures, setShowTextures] = useState(true);
   const [isHardwareModalOpen, setIsHardwareModalOpen] = useState(false);
@@ -339,10 +352,6 @@ export default function App() {
       handleUpdateCabinet({
         ...activeCabinet,
         carcassMaterialId: material.id,
-        frontMaterialId:
-          activeCabinet.frontMaterialId === activeCabinet.carcassMaterialId
-            ? material.id
-            : activeCabinet.frontMaterialId,
         back: {
           ...activeCabinet.back,
           rabbetWidthMm,
@@ -376,7 +385,33 @@ export default function App() {
           rabbetDepthMm,
         },
       });
+    } else if (materialPickerTarget && materialPickerTarget.kind === 'panel') {
+      const nextOverrides = { ...(activeCabinet.panelMaterialOverrides ?? {}) };
+      if (material.id === materialPickerTarget.inheritedMaterialId) {
+        delete nextOverrides[materialPickerTarget.panelKey];
+      } else {
+        nextOverrides[materialPickerTarget.panelKey] = material.id;
+      }
+      handleUpdateCabinet({
+        ...activeCabinet,
+        panelMaterialOverrides: nextOverrides,
+      });
     }
+  };
+
+  const handleResetPanelMaterial = (panelKey: string) => {
+    if (
+      !activeCabinet.panelMaterialOverrides ||
+      !(panelKey in activeCabinet.panelMaterialOverrides)
+    ) {
+      return;
+    }
+    const nextOverrides = { ...activeCabinet.panelMaterialOverrides };
+    delete nextOverrides[panelKey];
+    handleUpdateCabinet({
+      ...activeCabinet,
+      panelMaterialOverrides: nextOverrides,
+    });
   };
 
   const handleSaveHardwareProfile = (updatedProfile: HardwareProfile, applyToAll: boolean) => {
@@ -841,6 +876,7 @@ export default function App() {
                     frontMaterial={activeCabinetCalc.frontMaterial}
                     backMaterial={activeCabinetCalc.backMaterial}
                     drawerMaterial={activeCabinetCalc.drawerMaterial}
+                    materialsCatalog={materials}
                     calculatedPanels={activeCabinetCalc.panels}
                     zones={activeCabinetCalc.zones}
                     hardwareProfile={activeCabinetCalc.hardwareProfile}
@@ -863,6 +899,10 @@ export default function App() {
                     onOpenFrontMaterialPicker={() => setMaterialPickerTarget('front')}
                     onOpenBackMaterialPicker={() => setMaterialPickerTarget('back')}
                     onOpenDrawerMaterialPicker={() => setMaterialPickerTarget('drawer')}
+                    onOpenPanelMaterialPicker={(target) =>
+                      setMaterialPickerTarget({ kind: 'panel', ...target })
+                    }
+                    onResetPanelMaterial={handleResetPanelMaterial}
                   />
                 </aside>
               )}
@@ -908,7 +948,13 @@ export default function App() {
       </main>
 
       <MaterialPicker
-        key={materialPickerTarget ?? 'closed'}
+        key={
+          materialPickerTarget === null
+            ? 'closed'
+            : typeof materialPickerTarget === 'string'
+              ? materialPickerTarget
+              : `panel:${materialPickerTarget.panelKey}`
+        }
         isOpen={materialPickerTarget !== null}
         title={
           materialPickerTarget === 'back'
@@ -917,7 +963,9 @@ export default function App() {
               ? 'Výběr materiálu dvířek a čel'
               : materialPickerTarget === 'drawer'
                 ? 'Výběr materiálu zásuvek (16 mm)'
-                : 'Výběr materiálu korpusu'
+                : materialPickerTarget && typeof materialPickerTarget === 'object'
+                  ? `Výběr materiálu dílce: ${materialPickerTarget.panelName}`
+                  : 'Výběr materiálu korpusu'
         }
         materials={materials}
         selectedMaterialId={
@@ -927,9 +975,17 @@ export default function App() {
               ? activeCabinetCalc.frontMaterial.id
               : materialPickerTarget === 'drawer'
                 ? activeCabinetCalc.drawerMaterial.id
-                : activeCabinetCalc.carcassMaterial.id
+                : materialPickerTarget && typeof materialPickerTarget === 'object'
+                  ? materialPickerTarget.currentMaterialId
+                  : activeCabinetCalc.carcassMaterial.id
         }
-        initialThicknessFilter={materialPickerTarget === 'drawer' ? 16 : 'ALL'}
+        initialThicknessFilter={
+          materialPickerTarget === 'drawer'
+            ? 16
+            : materialPickerTarget && typeof materialPickerTarget === 'object'
+              ? (materialPickerTarget.suggestedThicknessMm ?? 'ALL')
+              : 'ALL'
+        }
         onSelect={handleSelectMaterial}
         onClose={() => setMaterialPickerTarget(null)}
       />

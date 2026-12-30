@@ -14,6 +14,7 @@ import {
   getAvailableDrawerLengths,
   getAvailableDrawerSideHeights,
   getDefaultHardwareCatalog,
+  getDefaultMaterialsCatalog,
   normalizeOuterCarcassFrontFraming,
   removeDrawerFromZone,
   removeShelfFromZone,
@@ -83,6 +84,7 @@ interface CarcassConfigFormProps {
   frontMaterial?: MaterialItem;
   backMaterial: MaterialItem;
   drawerMaterial?: MaterialItem;
+  materialsCatalog?: MaterialItem[];
   calculatedPanels: CalculatedPanel[];
   zones?: CalculatedZone[];
   hardwareProfile?: HardwareProfile;
@@ -99,6 +101,14 @@ interface CarcassConfigFormProps {
   onOpenFrontMaterialPicker?: () => void;
   onOpenBackMaterialPicker: () => void;
   onOpenDrawerMaterialPicker?: () => void;
+  onOpenPanelMaterialPicker?: (target: {
+    panelKey: string;
+    panelName: string;
+    currentMaterialId: number;
+    inheritedMaterialId: number;
+    suggestedThicknessMm?: number;
+  }) => void;
+  onResetPanelMaterial?: (panelKey: string) => void;
 }
 
 const EDGE_OPTIONS: EdgeBandingThicknessMm[] = [0, 0.4, 0.45, 1, 2];
@@ -200,6 +210,7 @@ export function CarcassConfigForm({
   frontMaterial,
   backMaterial,
   drawerMaterial,
+  materialsCatalog,
   calculatedPanels,
   zones = [],
   hardwareProfile,
@@ -216,6 +227,8 @@ export function CarcassConfigForm({
   onOpenFrontMaterialPicker,
   onOpenBackMaterialPicker,
   onOpenDrawerMaterialPicker,
+  onOpenPanelMaterialPicker,
+  onResetPanelMaterial,
 }: CarcassConfigFormProps) {
   const [selectedEdgePanelKey, setSelectedEdgePanelKey] = useState<string>('bok-levy');
   const [forceCustomAbsCabId, setForceCustomAbsCabId] = useState<string | null>(null);
@@ -234,6 +247,7 @@ export function CarcassConfigForm({
 
   const resolvedProfile = hardwareProfile ?? DEFAULT_HARDWARE_PROFILES[0];
   const resolvedHardwareCatalog = hardwareCatalog ?? getDefaultHardwareCatalog();
+  const resolvedMaterialsCatalog = materialsCatalog ?? getDefaultMaterialsCatalog();
   const effectiveFrontMaterial = frontMaterial ?? carcassMaterial;
   const effectiveDrawerMaterial = drawerMaterial ?? carcassMaterial;
   const interiorRoot = cabinet.interior ?? createEmptyInteriorZone();
@@ -2038,99 +2052,134 @@ export function CarcassConfigForm({
             </div>
           </div>
 
-          {/* Material section for selected part */}
+          {/* Material section for selected part (all roles support isolated per-panel overrides) */}
           <div className="mt-2.5 border-t border-emerald-200/80 pt-2">
-            {selectedEntry.panel.role === 'zada' ? (
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase text-slate-500">
-                      Materiál zad (samostatný)
+            {(() => {
+              const role = selectedEntry.panel.role;
+              const lookupMaterial = (id?: number): MaterialItem | undefined =>
+                typeof id === 'number'
+                  ? resolvedMaterialsCatalog.find((m) => m.id === id)
+                  : undefined;
+
+              const inheritedMaterial: MaterialItem =
+                role === 'zada'
+                  ? backMaterial
+                  : role === 'dvirka'
+                    ? (lookupMaterial(
+                        selectedFrontOwner?.kind === 'doors'
+                          ? selectedFrontOwner.doorConfig.materialId
+                          : undefined,
+                      ) ?? effectiveFrontMaterial)
+                    : role === 'celo-zasuvky'
+                      ? (lookupMaterial(
+                          selectedFrontOwner?.kind === 'drawer'
+                            ? selectedFrontOwner.drawersConfig.frontMaterialId
+                            : undefined,
+                        ) ?? effectiveFrontMaterial)
+                      : role === 'dno-zasuvky' || role === 'zada-zasuvky'
+                        ? (lookupMaterial(
+                            selectedFrontOwner?.kind === 'drawer'
+                              ? selectedFrontOwner.drawersConfig.drawerMaterialId
+                              : undefined,
+                          ) ?? effectiveDrawerMaterial)
+                        : carcassMaterial;
+
+              const actualMaterial: MaterialItem =
+                lookupMaterial(selectedEntry.panel.materialId) ?? inheritedMaterial;
+              const isOverridden =
+                cabinet.panelMaterialOverrides?.[selectedEntry.key] !== undefined;
+
+              const sharedAction: { label: string; onClick?: () => void } =
+                role === 'zada'
+                  ? { label: 'Změnit sdílený materiál zad', onClick: onOpenBackMaterialPicker }
+                  : role === 'dvirka' || role === 'celo-zasuvky'
+                    ? {
+                        label: 'Změnit sdílený materiál dvířek a čel',
+                        onClick: onOpenFrontMaterialPicker,
+                      }
+                    : role === 'dno-zasuvky' || role === 'zada-zasuvky'
+                      ? {
+                          label: 'Změnit sdílený materiál zásuvek',
+                          onClick: onOpenDrawerMaterialPicker,
+                        }
+                      : {
+                          label: 'Změnit sdílený materiál korpusu',
+                          onClick: onOpenCarcassMaterialPicker,
+                        };
+
+              const suggestedThicknessMm =
+                role === 'dno-zasuvky' || role === 'zada-zasuvky' ? 16 : undefined;
+
+              return (
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase text-slate-500">
+                          Materiál dílce
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            isOverridden
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-slate-200/80 text-slate-700'
+                          }`}
+                        >
+                          {isOverridden ? 'Vlastní materiál dílce' : 'Zděděný materiál'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-semibold text-slate-900">
+                        {actualMaterial.name}
+                      </div>
+                      <div className="text-[10px] text-slate-600">
+                        {actualMaterial.category} · tl. {actualMaterial.thicknessMm} mm
+                      </div>
                     </div>
-                    <div className="font-semibold text-slate-900">{backMaterial.name}</div>
+                    <MaterialSampleSwatches material={actualMaterial} size="sm" />
                   </div>
-                  <MaterialSampleSwatches material={backMaterial} size="sm" />
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenBackMaterialPicker}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
-                >
-                  Změnit materiál zad dílce
-                </button>
-              </div>
-            ) : selectedEntry.panel.role === 'dvirka' ||
-              selectedEntry.panel.role === 'celo-zasuvky' ? (
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase text-slate-500">
-                      Materiál dvířek a čel
-                    </div>
-                    <div className="font-semibold text-slate-900">
-                      {effectiveFrontMaterial.name}
-                    </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {onOpenPanelMaterialPicker && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenPanelMaterialPicker({
+                            panelKey: selectedEntry.key,
+                            panelName: selectedEntry.panel.name,
+                            currentMaterialId: actualMaterial.id,
+                            inheritedMaterialId: inheritedMaterial.id,
+                            suggestedThicknessMm,
+                          })
+                        }
+                        className="rounded border border-emerald-700 bg-emerald-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800"
+                      >
+                        Změnit materiál jen tohoto dílce
+                      </button>
+                    )}
+
+                    {isOverridden && onResetPanelMaterial && (
+                      <button
+                        type="button"
+                        onClick={() => onResetPanelMaterial(selectedEntry.key)}
+                        className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+                      >
+                        Obnovit výchozí materiál
+                      </button>
+                    )}
+
+                    {sharedAction.onClick && (
+                      <button
+                        type="button"
+                        onClick={sharedAction.onClick}
+                        className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {sharedAction.label}
+                      </button>
+                    )}
                   </div>
-                  <MaterialSampleSwatches material={effectiveFrontMaterial} size="sm" />
                 </div>
-                {onOpenFrontMaterialPicker && (
-                  <button
-                    type="button"
-                    onClick={onOpenFrontMaterialPicker}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
-                  >
-                    Změnit materiál dvířek a čel
-                  </button>
-                )}
-              </div>
-            ) : selectedEntry.panel.role === 'dno-zasuvky' ||
-              selectedEntry.panel.role === 'zada-zasuvky' ? (
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase text-slate-500">
-                      Materiál zásuvek (16 mm)
-                    </div>
-                    <div className="font-semibold text-slate-900">
-                      {effectiveDrawerMaterial.name}
-                    </div>
-                  </div>
-                  <MaterialSampleSwatches material={effectiveDrawerMaterial} size="sm" />
-                </div>
-                {onOpenDrawerMaterialPicker && (
-                  <button
-                    type="button"
-                    onClick={onOpenDrawerMaterialPicker}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
-                  >
-                    Změnit materiál zásuvek
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase text-slate-500">
-                      Materiál dílce (sdílený korpus)
-                    </div>
-                    <div className="font-semibold text-slate-900">{carcassMaterial.name}</div>
-                  </div>
-                  <MaterialSampleSwatches material={carcassMaterial} size="sm" />
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenCarcassMaterialPicker}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
-                >
-                  Změnit materiál korpusu dílce
-                </button>
-                <p className="text-[10px] text-slate-600">
-                  Samostatný jiný materiál jen pro jeden dílec korpusu zatím výpočetní jádro
-                  nepodporuje (vyžaduje rozšíření mimo Part 03).
-                </p>
-              </div>
-            )}
+              );
+            })()}
           </div>
         </section>
       ) : activeTab === 'interior' ? (

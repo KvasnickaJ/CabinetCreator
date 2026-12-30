@@ -35,6 +35,7 @@ import {
   DEFAULT_OUTER_CARCASS_FRAMING,
   hasAnyFramingWall,
   normalizeOuterCarcassFrontFraming,
+  resolvePanelMaterialOverride,
 } from './carcass';
 import {
   addVec,
@@ -251,9 +252,24 @@ export function calculateCabinet(
         materials.find((item) => item.thicknessMm === 16 && item.available) ??
         carcassMaterial);
 
-  const frontRecessDepthMm = roundMm(frontMaterial.thicknessMm + DEFAULT_FRONT_BUFFER_Z_MM);
+  let maxFrontThicknessMm = frontMaterial.thicknessMm;
+  if (cabinet.panelMaterialOverrides) {
+    for (const [panelKey, matId] of Object.entries(cabinet.panelMaterialOverrides)) {
+      if (
+        typeof matId === 'number' &&
+        (panelKey.startsWith('dvirka-') || panelKey.startsWith('celo-zasuvky-'))
+      ) {
+        const mat = materials.find((item) => item.id === matId);
+        if (mat && mat.thicknessMm > maxFrontThicknessMm) {
+          maxFrontThicknessMm = mat.thicknessMm;
+        }
+      }
+    }
+  }
+  const frontRecessDepthMm = roundMm(maxFrontThicknessMm + DEFAULT_FRONT_BUFFER_Z_MM);
   const carcassResult = buildCarcassPanels(cabinet, carcassMaterial, backMaterial, {
     frontRecessDepthMm,
+    materialsCatalog: materials,
   });
   const joineryResult = buildCarcassJoinery({
     cabinet,
@@ -266,6 +282,7 @@ export function calculateCabinet(
     carcassPanels: carcassResult.panels,
     geometry: carcassResult.geometry,
     carcassMaterial,
+    materialsCatalog: materials,
     profile: hardwareProfile,
   });
 
@@ -306,11 +323,12 @@ export function calculateCabinet(
     plinthTopJoineryResult.hardwareCounts,
   );
 
+  const resolvedBackPanel = carcassResult.panels.find((p) => p.role === 'zada');
   const validation = validateCabinet({
     cabinet,
     panels: allPanels,
     cncOperations: allCncOperations,
-    backThicknessMm: backMaterial.thicknessMm,
+    backThicknessMm: resolvedBackPanel?.thicknessMm ?? backMaterial.thicknessMm,
     extraIssues: [...interiorResult.issues, ...frontsResult.issues],
   });
 
@@ -470,6 +488,7 @@ export {
   removeSplitNode,
   resolveEdgeFromInwardDir,
   resolveMatingFaceOnPanel,
+  resolvePanelMaterialOverride,
   roundMm,
   scaleVec,
   selectBestDrawerSlide,

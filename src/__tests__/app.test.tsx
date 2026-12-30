@@ -1585,4 +1585,177 @@ describe('Cabinet Configurator App UI', () => {
 
     printSpy.mockRestore();
   });
+
+  it('decouples carcass material from front material and supports isolated per-panel overrides with reset and BOM/cut-list split', () => {
+    render(<App />);
+
+    // Add double doors on root zone so frontMaterialId and per-leaf door overrides are exercised
+    const inspectorTabs = screen.getByRole('tablist', { name: 'Sekce parametrů skříňky' });
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: /Dvířka a zásuvky/i }));
+    const frontsSection = screen.getByLabelText('Dvířka a zásuvky po zónách');
+    fireEvent.click(within(frontsSection).getByRole('button', { name: 'Dvířka' }));
+    fireEvent.click(within(frontsSection).getByRole('button', { name: '2 dvířka (dvoukřídlá)' }));
+
+    // Return to Skříňka tab: initially both carcass & front are W960 Bílá (ID 33)
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: 'Skříňka' }));
+
+    // Change ONLY Materiál korpusu -> Dub Bardolino (196); front material must remain W960 Bílá!
+    fireEvent.click(screen.getByRole('button', { name: 'Změnit materiál korpusu' }));
+    const carcassDialog = screen.getByRole('dialog', { name: 'Výběr materiálu korpusu' });
+    fireEvent.change(within(carcassDialog).getByLabelText('Hledat materiál'), {
+      target: { value: 'H1145' },
+    });
+    fireEvent.change(within(carcassDialog).getByLabelText('Filtr tloušťky'), {
+      target: { value: '18' },
+    });
+    fireEvent.click(within(carcassDialog).getByRole('button', { name: 'Vybrat' }));
+
+    const stateAfterCarcassChange = loadWorkspaceState();
+    expect(stateAfterCarcassChange.project.cabinets[0].carcassMaterialId).toBe(196);
+    expect(stateAfterCarcassChange.project.cabinets[0].frontMaterialId).toBe(33);
+
+    // Tick Bok levý & Bok pravý as "Zadáno" in Order Entry so we can verify signature invalidation
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    const orderInitial = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+    expect(
+      within(orderInitial).getByRole('heading', { name: /H1145 ST10 Dub Bardolino/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(orderInitial).getByRole('heading', { name: /DTDL 18 Egger W960 SM Bílá/i }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(orderInitial).getByLabelText('Zadáno dílec Bok levý'));
+    fireEvent.click(within(orderInitial).getByLabelText('Zadáno dílec Bok pravý'));
+
+    // Return to Configurator -> click Bok pravý in 3D view
+    fireEvent.click(screen.getByRole('tab', { name: 'Konfigurátor a 2D / CNC náhled' }));
+    const threeDSvg = screen.getByRole('img', { name: /3D pohled na skříňku/i });
+    const bokPravyGroup = Array.from(threeDSvg.querySelectorAll('g.cursor-pointer')).find((g) =>
+      g.querySelector('title')?.textContent?.includes('· Bok pravý:'),
+    );
+    expect(bokPravyGroup).toBeDefined();
+    fireEvent.click(bokPravyGroup!);
+
+    const partCard = screen.getByLabelText(/Parametry vybraného dílce Bok pravý/i);
+    expect(within(partCard).getByText('Zděděný materiál')).toBeInTheDocument();
+    expect(
+      within(partCard).queryByText(/zatím výpočetní jádro nepodporuje/i),
+    ).not.toBeInTheDocument();
+    expect(
+      within(partCard).getByRole('button', { name: 'Změnit sdílený materiál korpusu' }),
+    ).toBeInTheDocument();
+
+    // Override ONLY Bok pravý to U708 Světle šedá (ID 411)
+    fireEvent.click(
+      within(partCard).getByRole('button', { name: 'Změnit materiál jen tohoto dílce' }),
+    );
+    const panelDialog = screen.getByRole('dialog', {
+      name: 'Výběr materiálu dílce: Bok pravý',
+    });
+    fireEvent.change(within(panelDialog).getByLabelText('Hledat materiál'), {
+      target: { value: 'U708' },
+    });
+    fireEvent.change(within(panelDialog).getByLabelText('Filtr tloušťky'), {
+      target: { value: '18' },
+    });
+    fireEvent.click(within(panelDialog).getByRole('button', { name: 'Vybrat' }));
+
+    // Inspector shows Vlastní materiál dílce + reset button; 3D view updates ONLY Bok pravý material ID
+    const updatedCard = screen.getByLabelText(/Parametry vybraného dílce Bok pravý/i);
+    expect(within(updatedCard).getByText('Vlastní materiál dílce')).toBeInTheDocument();
+    expect(
+      within(updatedCard).getByText(/DTDL 18 Egger U708 ST9 Světle šedá/i),
+    ).toBeInTheDocument();
+    expect(
+      within(updatedCard).getByRole('button', { name: 'Obnovit výchozí materiál' }),
+    ).toBeInTheDocument();
+
+    const bokPravyAfter = Array.from(threeDSvg.querySelectorAll('g[data-panel-id]')).find((g) =>
+      g.getAttribute('data-panel-id')?.endsWith(':bok-pravy'),
+    );
+    const bokLevyAfter = Array.from(threeDSvg.querySelectorAll('g[data-panel-id]')).find((g) =>
+      g.getAttribute('data-panel-id')?.endsWith(':bok-levy'),
+    );
+    expect(bokPravyAfter).toHaveAttribute('data-panel-material-id', '411');
+    expect(bokLevyAfter).toHaveAttribute('data-panel-material-id', '196');
+
+    // Also override ONLY Dvířka levá to Dub Bardolino (196), leaving Dvířka pravá on W960 Bílá (33)
+    const leftDoorGroup = Array.from(threeDSvg.querySelectorAll('g[data-panel-id]')).find((g) =>
+      g.getAttribute('data-panel-id')?.endsWith(':dvirka-1-leva'),
+    );
+    expect(leftDoorGroup).toBeDefined();
+    fireEvent.click(leftDoorGroup!);
+    const doorCard = screen.getByLabelText(/Parametry vybraného dílce Dvířka levá/i);
+    expect(within(doorCard).getByText('Zděděný materiál')).toBeInTheDocument();
+    fireEvent.click(
+      within(doorCard).getByRole('button', { name: 'Změnit materiál jen tohoto dílce' }),
+    );
+    const doorDialog = screen.getByRole('dialog', {
+      name: 'Výběr materiálu dílce: Dvířka levá',
+    });
+    fireEvent.change(within(doorDialog).getByLabelText('Hledat materiál'), {
+      target: { value: 'H1145' },
+    });
+    fireEvent.change(within(doorDialog).getByLabelText('Filtr tloušťky'), {
+      target: { value: '18' },
+    });
+    fireEvent.click(within(doorDialog).getByRole('button', { name: 'Vybrat' }));
+
+    const leftDoorAfter = Array.from(threeDSvg.querySelectorAll('g[data-panel-id]')).find((g) =>
+      g.getAttribute('data-panel-id')?.endsWith(':dvirka-1-leva'),
+    );
+    const rightDoorAfter = Array.from(threeDSvg.querySelectorAll('g[data-panel-id]')).find((g) =>
+      g.getAttribute('data-panel-id')?.endsWith(':dvirka-1-prava'),
+    );
+    expect(leftDoorAfter).toHaveAttribute('data-panel-material-id', '196');
+    expect(rightDoorAfter).toHaveAttribute('data-panel-material-id', '33');
+
+    // Verify 2D elevation also renders individual per-panel material IDs
+    fireEvent.click(screen.getByRole('button', { name: '2D oba pohledy' }));
+    const twoDSvg = screen.getByRole('img', { name: /Technický výkres 2D/i });
+    const leftDoor2D = Array.from(twoDSvg.querySelectorAll('rect[data-panel-id]')).find((r) =>
+      r.getAttribute('data-panel-id')?.endsWith(':dvirka-1-leva'),
+    );
+    const rightDoor2D = Array.from(twoDSvg.querySelectorAll('rect[data-panel-id]')).find((r) =>
+      r.getAttribute('data-panel-id')?.endsWith(':dvirka-1-prava'),
+    );
+    expect(leftDoor2D).toHaveAttribute('data-panel-material-id', '196');
+    expect(rightDoor2D).toHaveAttribute('data-panel-material-id', '33');
+
+    // Order Entry splits U708 into its own material section and auto-invalidates "Zadáno" on Bok pravý only
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    const orderAfter = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+    expect(
+      within(orderAfter).getByRole('heading', { name: /DTDL 18 Egger U708 ST9 Světle šedá/i }),
+    ).toBeInTheDocument();
+    expect(
+      (within(orderAfter).getByLabelText('Zadáno dílec Bok pravý') as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(
+      (within(orderAfter).getByLabelText('Zadáno dílec Bok levý') as HTMLInputElement).checked,
+    ).toBe(true);
+
+    // Hardware BOM lists all 3 18 mm board materials (H1145, W960, U708)
+    fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
+    const bomTab = screen.getByLabelText('Seznam kování a materiálový rozpis');
+    expect(within(bomTab).getAllByText(/DTDL 18 Egger U708 ST9 Světle šedá/i).length).toBeGreaterThan(
+      0,
+    );
+
+    // Reset Bok pravý back to inherited carcass material via Obnovit výchozí materiál
+    fireEvent.click(screen.getByRole('tab', { name: 'Konfigurátor a 2D / CNC náhled' }));
+    fireEvent.click(screen.getByRole('button', { name: '3D pohled' }));
+    const threeDAgain = screen.getByRole('img', { name: /3D pohled na skříňku/i });
+    const bokPravyResetTarget = Array.from(threeDAgain.querySelectorAll('g[data-panel-id]')).find(
+      (g) => g.getAttribute('data-panel-id')?.endsWith(':bok-pravy'),
+    );
+    fireEvent.click(bokPravyResetTarget!);
+    const cardBeforeReset = screen.getByLabelText(/Parametry vybraného dílce Bok pravý/i);
+    fireEvent.click(
+      within(cardBeforeReset).getByRole('button', { name: 'Obnovit výchozí materiál' }),
+    );
+    expect(within(cardBeforeReset).getByText('Zděděný materiál')).toBeInTheDocument();
+    expect(
+      loadWorkspaceState().project.cabinets[0].panelMaterialOverrides?.['bok-pravy'],
+    ).toBeUndefined();
+  });
 });

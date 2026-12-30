@@ -1035,6 +1035,21 @@ function normalizePanelKeyGrainOverrides(
   return out;
 }
 
+function normalizePanelMaterialOverrides(
+  raw: unknown,
+  materials: MaterialItem[],
+): Partial<Record<string, number>> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const validIds = new Set(materials.map((m) => m.id));
+  const out: Partial<Record<string, number>> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (key && typeof val === 'number' && Number.isFinite(val) && validIds.has(val)) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
 function normalizeJointOverride(raw: unknown): InteriorJointOverride | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const rec = raw as Record<string, unknown>;
@@ -1546,6 +1561,7 @@ export function createDefaultCabinet(
     frontMaterialId: carcassMaterialId,
     backMaterialId,
     drawerMaterialId,
+    panelMaterialOverrides: {},
     baseMode: 'nozky',
     bottomMode: 'vložené',
     plinth: createDefaultPlinthConfig(profile.id),
@@ -1630,6 +1646,9 @@ export function duplicateCabinet(cabinet: CabinetConfig): CabinetConfig {
     panelKeyGrainOverrides: cabinet.panelKeyGrainOverrides
       ? { ...cabinet.panelKeyGrainOverrides }
       : {},
+    panelMaterialOverrides: cabinet.panelMaterialOverrides
+      ? { ...cabinet.panelMaterialOverrides }
+      : {},
     defaultEdgeBanding: { ...cabinet.defaultEdgeBanding },
     panelEdgeOverrides: cabinet.panelEdgeOverrides
       ? Object.fromEntries(
@@ -1684,6 +1703,10 @@ function normalizeCabinet(raw: Partial<CabinetConfig>, index: number): CabinetCo
       frontMaterialId,
       backMaterialId,
       drawerMaterialId,
+      panelMaterialOverrides: normalizePanelMaterialOverrides(
+        raw.panelMaterialOverrides,
+        materials,
+      ),
       baseMode,
       bottomMode,
       frontFraming,
