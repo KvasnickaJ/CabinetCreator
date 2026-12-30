@@ -3,21 +3,21 @@
   "project_slug": "cabinet-configurator",
   "project_name": "Parametric Cabinet Configurator (truhlarske-prirezy.cz)",
   "plan_kind": "flat",
-  "plan_state": "staged",
+  "plan_state": "complete",
   "domain": "software",
   "est_budget_hours": 92,
   "prompt_for_telemetry": false,
-  "generated_at": "2026-12-30T20:30:23Z",
+  "generated_at": "2026-12-30T20:55:11Z",
   "summary": {
-    "total_parts": 9,
+    "total_parts": 10,
     "passed_parts": 9,
     "awaiting_human_parts": 0,
     "total_est_human_hours": 92,
     "passed_est_human_hours": 84,
-    "unplanned_reserved_hours": 8,
+    "unplanned_reserved_hours": 0,
     "progress_pct": 91.3,
-    "plan_state": "staged",
-    "is_staged": true,
+    "plan_state": "complete",
+    "is_staged": false,
     "has_subplans": false,
     "totals": {
       "ai_credits": null,
@@ -417,6 +417,33 @@
       },
       "subplan": null,
       "qualified_id": "part-09"
+    },
+    "part-10": {
+      "schema_version": 2,
+      "part_id": "part-10",
+      "title": "Order Entry Polish, Persistent \"Zadáno\" Checkboxes & Clean @media print Workshop Sheets",
+      "tier": "Balanced",
+      "effort": "Medium",
+      "depends_on": [
+        "part-09"
+      ],
+      "est_human_hours": 8,
+      "status": "pending",
+      "branch": null,
+      "handover_ids": [],
+      "verified_cmd": null,
+      "updated_at": null,
+      "attempts": [],
+      "totals": {
+        "ai_credits": null,
+        "tokens_in": null,
+        "tokens_out": null,
+        "tokens_total": null,
+        "ai_minutes": null,
+        "human_minutes": null
+      },
+      "subplan": null,
+      "qualified_id": "part-10"
     }
   }
 }

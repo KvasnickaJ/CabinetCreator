@@ -3,7 +3,7 @@
   "project_slug": "cabinet-configurator",
   "project_name": "Parametric Cabinet Configurator (truhlarske-prirezy.cz)",
   "plan_kind": "flat",
-  "plan_state": "staged",
+  "plan_state": "complete",
   "domain": "software",
   "est_budget_hours": 92,
   "prompt_for_telemetry": false
