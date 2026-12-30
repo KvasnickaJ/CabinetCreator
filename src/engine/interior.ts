@@ -918,7 +918,7 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
     : 0;
   const backFrontZ = zada ? zada.bounds3D.maxZ : geometry.carcassRearZMm;
   const minZ = roundMm(Math.max(backFrontZ, rearGrooveFrontZ));
-  const maxZ = roundMm(cabinet.depthMm);
+  const maxZ = roundMm(geometry.interiorFrontZMm ?? cabinet.depthMm);
 
   const rootBounds: Box3D = { minX, maxX, minY, maxY, minZ, maxZ };
   const rootTopWalls: CalculatedPanel[] = puda

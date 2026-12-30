@@ -28,9 +28,13 @@ import {
   type ProjectBomSummary,
 } from './bom';
 import {
+  type BuildCarcassOptions,
   buildCarcassPanels,
   type CarcassBuildResult,
   type CarcassGeometrySummary,
+  DEFAULT_OUTER_CARCASS_FRAMING,
+  hasAnyFramingWall,
+  normalizeOuterCarcassFrontFraming,
 } from './carcass';
 import {
   addVec,
@@ -73,11 +77,13 @@ import {
   addDrawerToZone,
   buildZoneFronts,
   type BuildZoneFrontsParams,
+  computeAvailableDrawerDepthMm,
   computeEdgeOverlayExtensionMm,
   computeHingeCountForHeight,
   createDefaultFourSideOverlay,
   createDefaultZoneDoorConfig,
   createDefaultZoneDrawersConfig,
+  createSmartZoneOverlaysForFraming,
   DEFAULT_DRAWER_BACK_TOP_ABS_MM,
   DEFAULT_FRONT_ABS_MM,
   DEFAULT_FRONT_BUFFER_Z_MM,
@@ -92,12 +98,14 @@ import {
   type FrontVisualsSummary,
   getAvailableDrawerLengths,
   getAvailableDrawerSideHeights,
+  isSharedInteriorDividerPanelId,
   listDrawerSlideOptions,
   listHandleOptions,
   listHingeOptions,
   removeDrawerFromZone,
   selectBestDrawerSlide,
   setZoneFront,
+  syncZoneOverlaysWithFraming,
   updateDrawerInZone,
   updateZoneDoorConfig,
   updateZoneDrawersConfig,
@@ -120,6 +128,7 @@ import {
 } from './interior';
 import {
   buildCarcassJoinery,
+  buildPlinthTopDowels,
   computeSeamStationsZ,
   createEmptyJoineryHardwareCounts,
   type JoineryBuildResult,
@@ -242,7 +251,10 @@ export function calculateCabinet(
         materials.find((item) => item.thicknessMm === 16 && item.available) ??
         carcassMaterial);
 
-  const carcassResult = buildCarcassPanels(cabinet, carcassMaterial, backMaterial);
+  const frontRecessDepthMm = roundMm(frontMaterial.thicknessMm + DEFAULT_FRONT_BUFFER_Z_MM);
+  const carcassResult = buildCarcassPanels(cabinet, carcassMaterial, backMaterial, {
+    frontRecessDepthMm,
+  });
   const joineryResult = buildCarcassJoinery({
     cabinet,
     panels: carcassResult.panels,
@@ -258,6 +270,12 @@ export function calculateCabinet(
   });
 
   const existingPanels = [...carcassResult.panels, ...interiorResult.panels];
+  const plinthTopJoineryResult = buildPlinthTopDowels({
+    cabinet,
+    panels: existingPanels,
+    geometry: carcassResult.geometry,
+    profile: hardwareProfile,
+  });
   const frontsResult = buildZoneFronts({
     cabinet,
     zones: interiorResult.zones,
@@ -275,12 +293,17 @@ export function calculateCabinet(
     ...carcassResult.cncOperations,
     ...joineryResult.operations,
     ...interiorResult.cncOperations,
+    ...plinthTopJoineryResult.operations,
     ...frontsResult.cncOperations,
   ];
-  const allMatingPairs = [...joineryResult.matingPairs, ...interiorResult.matingPairs];
+  const allMatingPairs = [
+    ...joineryResult.matingPairs,
+    ...interiorResult.matingPairs,
+    ...plinthTopJoineryResult.matingPairs,
+  ];
   const combinedHardwareCounts = mergeJoineryHardwareCounts(
-    joineryResult.hardwareCounts,
-    interiorResult.hardwareCounts,
+    mergeJoineryHardwareCounts(joineryResult.hardwareCounts, interiorResult.hardwareCounts),
+    plinthTopJoineryResult.hardwareCounts,
   );
 
   const validation = validateCabinet({
@@ -385,8 +408,10 @@ export {
   buildCarcassJoinery,
   buildCarcassPanels,
   buildInteriorLayout,
+  buildPlinthTopDowels,
   buildProjectBom,
   buildZoneFronts,
+  computeAvailableDrawerDepthMm,
   computeCabinetLegAndClipCounts,
   computeEdgeOverlayExtensionMm,
   computeHingeCountForHeight,
@@ -399,12 +424,14 @@ export {
   createEmptyJoineryHardwareCounts,
   createGrooveOperation,
   createPanelFrame3D,
+  createSmartZoneOverlaysForFraming,
   crossVec,
   CZECH_VAT_RATE,
   DEFAULT_DRAWER_BACK_TOP_ABS_MM,
   DEFAULT_FRONT_ABS_MM,
   DEFAULT_FRONT_BUFFER_Z_MM,
   DEFAULT_FRONT_GAP_MM,
+  DEFAULT_OUTER_CARCASS_FRAMING,
   DEFAULT_SHEET_WASTE_FACTOR,
   distVec,
   dotVec,
@@ -418,14 +445,17 @@ export {
   getEdgeInwardAxisWorld,
   getEdgeOutwardNormalWorld,
   getGrooveLocalBounds3D,
+  hasAnyFramingWall,
   horniCoordsToFace,
   horniToSpodni,
+  isSharedInteriorDividerPanelId,
   listDrawerSlideOptions,
   listHandleOptions,
   listHingeOptions,
   localToWorld,
   mergeCutList,
   mergeJoineryHardwareCounts,
+  normalizeOuterCarcassFrontFraming,
   normalizeVec,
   normVec,
   operationToWorld3D,
@@ -448,6 +478,7 @@ export {
   splitZoneNode,
   spodniToHorni,
   subVec,
+  syncZoneOverlaysWithFraming,
   updateDividerJointOverride,
   updateDrawerInZone,
   updateShelfInZone,
@@ -463,6 +494,7 @@ export {
 export type {
   BomTotals,
   Box3D,
+  BuildCarcassOptions,
   BuildInteriorParams,
   BuildZoneFrontsParams,
   CabinetBomContribution,

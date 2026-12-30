@@ -29,6 +29,8 @@ import type {
   LayoutSplitVerticalNode,
   LayoutZoneNode,
   MaterialItem,
+  OuterCarcassFrontFraming,
+  OuterCarcassFrontMode,
   PanelGrainOrientation,
   Project,
   SharedDividerPinMode,
@@ -559,13 +561,21 @@ export function mergeHardwareProfiles(customProfiles?: HardwareProfile[]): Hardw
     for (const profile of customProfiles) {
       if (profile && typeof profile.id === 'string' && profile.id.trim().length > 0) {
         const base = getHardwareProfileById(profile.id);
+        const rawBackHeights = profile.strongBoxBackHeightsMm;
+        const isLegacyStrongBoxDefaults =
+          rawBackHeights !== undefined &&
+          rawBackHeights[86] === 68 &&
+          rawBackHeights[140] === 122 &&
+          rawBackHeights[204] === 186;
         byId.set(profile.id, {
           ...base,
           ...profile,
-          strongBoxBackHeightsMm: {
-            ...base.strongBoxBackHeightsMm,
-            ...(profile.strongBoxBackHeightsMm ?? {}),
-          },
+          strongBoxBackHeightsMm: isLegacyStrongBoxDefaults
+            ? { ...base.strongBoxBackHeightsMm }
+            : {
+                ...base.strongBoxBackHeightsMm,
+                ...(rawBackHeights ?? {}),
+              },
         });
       }
     }
@@ -611,6 +621,21 @@ function isValidCamHousingFace(value: unknown): value is 'auto' | CncFace {
 
 function isValidDoorMountType(value: unknown): value is DoorMountType {
   return value === 'naložená' || value === 'polonaložená' || value === 'vložená';
+}
+
+function isValidOuterCarcassFrontMode(value: unknown): value is OuterCarcassFrontMode {
+  return value === 'naložená' || value === 'vložená';
+}
+
+function normalizeOptionalFrontFraming(raw: unknown): OuterCarcassFrontFraming | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rec = raw as Record<string, unknown>;
+  return {
+    top: isValidOuterCarcassFrontMode(rec.top) ? rec.top : 'naložená',
+    bottom: isValidOuterCarcassFrontMode(rec.bottom) ? rec.bottom : 'naložená',
+    left: isValidOuterCarcassFrontMode(rec.left) ? rec.left : 'naložená',
+    right: isValidOuterCarcassFrontMode(rec.right) ? rec.right : 'naložená',
+  };
 }
 
 function isValidDoorOpeningSide(value: unknown): value is DoorOpeningSide {
@@ -1397,6 +1422,7 @@ export function duplicateCabinet(cabinet: CabinetConfig): CabinetConfig {
     ...cabinet,
     id: generateId('cab'),
     name: `${cabinet.name} (kopie)`,
+    ...(cabinet.frontFraming ? { frontFraming: { ...cabinet.frontFraming } } : {}),
     plinth: { ...cabinet.plinth },
     back: { ...cabinet.back },
     joinery: {
@@ -1443,6 +1469,7 @@ function normalizeCabinet(raw: Partial<CabinetConfig>, index: number): CabinetCo
   const baseMode = raw.baseMode ?? fallback.baseMode;
   const bottomMode =
     baseMode === 'boky-na-zem' ? 'vložené' : (raw.bottomMode ?? fallback.bottomMode);
+  const frontFraming = normalizeOptionalFrontFraming(raw.frontFraming);
 
   return syncCabinetAutoBackParams(
     {
@@ -1464,6 +1491,7 @@ function normalizeCabinet(raw: Partial<CabinetConfig>, index: number): CabinetCo
       drawerMaterialId,
       baseMode,
       bottomMode,
+      frontFraming,
       plinth: { ...fallback.plinth, ...(raw.plinth ?? {}) },
       back: { ...fallback.back, ...(raw.back ?? {}), materialId: backMaterialId },
       joinery: { ...fallback.joinery, ...(raw.joinery ?? {}) },

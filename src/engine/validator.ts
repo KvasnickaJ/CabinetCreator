@@ -1,5 +1,6 @@
 import type {
   CabinetConfig,
+  CabinetPartRole,
   CncEdgeName,
   CncFace,
   CncOperation,
@@ -29,7 +30,8 @@ export type ValidationIssueCode =
   | 'HINGE_SHELF_COLLISION'
   | 'DRAWER_SLIDE_NO_FIT'
   | 'DRAWER_HEIGHT_TOO_TALL'
-  | 'DRAWER_BOARD_NOT_16MM';
+  | 'DRAWER_BOARD_NOT_16MM'
+  | 'PANEL_3D_COLLISION';
 
 export interface ValidationIssue {
   code: ValidationIssueCode;
@@ -58,8 +60,19 @@ export interface ValidateCabinetInput {
 }
 
 const EPS = 1e-4;
+const SOLID_COLLISION_TOLERANCE_MM = 0.2;
 const MIN_ABS_PANEL_DIMENSION_MM = 70;
 const MIN_RESIDUAL_SKIN_MM = 2;
+
+function isGroovableCarcassRole(role: CabinetPartRole): boolean {
+  return (
+    role === 'bok-levy' ||
+    role === 'bok-pravy' ||
+    role === 'dno' ||
+    role === 'puda' ||
+    role === 'trnoz'
+  );
+}
 
 interface NormalizedFaceHole {
   op: CncOperation;
@@ -554,6 +567,59 @@ export function validateCabinet(input: ValidateCabinetInput): ValidationResult {
           });
         }
       }
+    }
+  }
+
+  // 5. Solid 3D panel-vs-panel AABB collision detection (exempting intentional back groove/rabbet engagement)
+  const cabinetHasBackGrooveOrRabbet =
+    cabinet !== undefined &&
+    cabinet.back.mode !== 'naložená' &&
+    (cabinet.back.mode === 'v-drazce' || cabinet.back.useEdgeRabbet);
+
+  for (let i = 0; i < panels.length; i += 1) {
+    const a = panels[i];
+    if (a.lengthMm <= 0 || a.widthMm <= 0 || a.thicknessMm <= 0) continue;
+
+    for (let j = i + 1; j < panels.length; j += 1) {
+      const b = panels[j];
+      if (b.lengthMm <= 0 || b.widthMm <= 0 || b.thicknessMm <= 0) continue;
+      if (a.cabinetId !== b.cabinetId) continue;
+
+      const dx =
+        Math.min(a.bounds3D.maxX, b.bounds3D.maxX) - Math.max(a.bounds3D.minX, b.bounds3D.minX);
+      const dy =
+        Math.min(a.bounds3D.maxY, b.bounds3D.maxY) - Math.max(a.bounds3D.minY, b.bounds3D.minY);
+      const dz =
+        Math.min(a.bounds3D.maxZ, b.bounds3D.maxZ) - Math.max(a.bounds3D.minZ, b.bounds3D.minZ);
+
+      if (
+        dx <= SOLID_COLLISION_TOLERANCE_MM ||
+        dy <= SOLID_COLLISION_TOLERANCE_MM ||
+        dz <= SOLID_COLLISION_TOLERANCE_MM
+      ) {
+        continue;
+      }
+
+      const isBackCarcassPair =
+        (a.role === 'zada' && isGroovableCarcassRole(b.role)) ||
+        (b.role === 'zada' && isGroovableCarcassRole(a.role));
+      if (isBackCarcassPair) {
+        const carcassPanel = a.role === 'zada' ? b : a;
+        const carcassOps = collectPanelOperations(carcassPanel, cncOperations);
+        const hasGrooveOp = carcassOps.some((op) => op.Typ === 'Řezání drážky');
+        if (hasGrooveOp || (cabinetHasBackGrooveOrRabbet && carcassOps.length === 0)) {
+          continue;
+        }
+      }
+
+      issues.push({
+        code: 'PANEL_3D_COLLISION',
+        severity: 'error',
+        cabinetId: a.cabinetId,
+        panelId: a.id,
+        panelName: a.name,
+        message: `3D kolize dílců „${a.name}“ a „${b.name}“ (překryv ${roundMm(dx, 1)} × ${roundMm(dy, 1)} × ${roundMm(dz, 1)} mm).`,
+      });
     }
   }
 

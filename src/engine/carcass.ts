@@ -8,6 +8,8 @@ import type {
   EdgeBandingSpec,
   EdgeBandingThicknessMm,
   MaterialItem,
+  OuterCarcassFrontFraming,
+  OuterCarcassFrontMode,
   PanelCncEdges,
   PanelEdgeOverride,
   PanelGrainOrientation,
@@ -26,6 +28,38 @@ import {
   vec3,
 } from './cnc';
 
+export const DEFAULT_OUTER_CARCASS_FRAMING: OuterCarcassFrontFraming = {
+  top: 'naložená',
+  bottom: 'naložená',
+  left: 'naložená',
+  right: 'naložená',
+};
+
+function isValidOuterCarcassFrontMode(value: unknown): value is OuterCarcassFrontMode {
+  return value === 'naložená' || value === 'vložená';
+}
+
+export function normalizeOuterCarcassFrontFraming(
+  framing?: Partial<OuterCarcassFrontFraming>,
+): OuterCarcassFrontFraming {
+  return {
+    top: isValidOuterCarcassFrontMode(framing?.top) ? framing.top : 'naložená',
+    bottom: isValidOuterCarcassFrontMode(framing?.bottom) ? framing.bottom : 'naložená',
+    left: isValidOuterCarcassFrontMode(framing?.left) ? framing.left : 'naložená',
+    right: isValidOuterCarcassFrontMode(framing?.right) ? framing.right : 'naložená',
+  };
+}
+
+export function hasAnyFramingWall(framing?: Partial<OuterCarcassFrontFraming>): boolean {
+  const norm = normalizeOuterCarcassFrontFraming(framing);
+  return (
+    norm.top === 'vložená' ||
+    norm.bottom === 'vložená' ||
+    norm.left === 'vložená' ||
+    norm.right === 'vložená'
+  );
+}
+
 export interface CarcassGeometrySummary {
   outerWidthMm: number;
   outerHeightMm: number;
@@ -38,6 +72,15 @@ export interface CarcassGeometrySummary {
   backCutWidthZMm: number;
   backCutDepthMm: number;
   backCenterlineZMm: number;
+  frontFraming: OuterCarcassFrontFraming;
+  hasAnyFramingWall: boolean;
+  frontRecessDepthMm: number;
+  interiorFrontZMm: number;
+}
+
+export interface BuildCarcassOptions {
+  /** Front recess depth (`tFront + buffer`) applied to covered outer walls & interior when any outer side is `'vložená'`. */
+  frontRecessDepthMm?: number;
 }
 
 export interface CarcassBuildResult {
@@ -272,6 +315,7 @@ export function buildCarcassPanels(
   cabinet: CabinetConfig,
   carcassMaterial: MaterialItem,
   backMaterial: MaterialItem,
+  options?: BuildCarcassOptions,
 ): CarcassBuildResult {
   const W = cabinet.widthMm;
   const H = cabinet.heightMm;
@@ -282,13 +326,28 @@ export function buildCarcassPanels(
   const hPlinth = resolveEffectivePlinthHeightMm(cabinet);
   const edgeDefaults = normalizeDefaultEdgeSpec(cabinet.defaultEdgeBanding);
 
+  const frontFraming = normalizeOuterCarcassFrontFraming(cabinet.frontFraming);
+  const anyFramingWall = hasAnyFramingWall(frontFraming);
+  const requestedRecessMm = options?.frontRecessDepthMm ?? 0;
+  const frontRecessDepthMm =
+    anyFramingWall && requestedRecessMm > 0 ? roundMm(requestedRecessMm) : 0;
+  const interiorFrontZMm = roundMm(D - frontRecessDepthMm);
+
+  const leftMaxZ = frontFraming.left === 'vložená' ? D : interiorFrontZMm;
+  const rightMaxZ = frontFraming.right === 'vložená' ? D : interiorFrontZMm;
+  const bottomMaxZ = frontFraming.bottom === 'vložená' ? D : interiorFrontZMm;
+  const topMaxZ = frontFraming.top === 'vložená' ? D : interiorFrontZMm;
+
   const isOverlayBack = cabinet.back.mode === 'naložená';
   const isEdgeRabbet = !isOverlayBack && cabinet.back.useEdgeRabbet;
   const isInternalGroove = cabinet.back.mode === 'v-drazce' && !cabinet.back.useEdgeRabbet;
   const hasBackGrooveOrRabbet = isEdgeRabbet || isInternalGroove;
 
   const zCarcassRear = isOverlayBack ? tB : 0;
-  const mainDepth = roundMm(D - zCarcassRear);
+  const leftDepth = roundMm(leftMaxZ - zCarcassRear);
+  const rightDepth = roundMm(rightMaxZ - zCarcassRear);
+  const bottomDepth = roundMm(bottomMaxZ - zCarcassRear);
+  const topDepth = roundMm(topMaxZ - zCarcassRear);
 
   // Side vertical span
   const ySideBottom =
@@ -349,7 +408,7 @@ export function buildCarcassPanels(
     axisU: WORLD_POS_Y,
     spanU: sideHeight,
     axisV: WORLD_POS_Z,
-    spanV: mainDepth,
+    spanV: leftDepth,
     exposure: {
       frontEdge: edgeDefaults.frontMm,
       rearEdge: sideRearEdgeMm,
@@ -370,11 +429,11 @@ export function buildCarcassPanels(
     role: 'bok-pravy',
     name: 'Bok pravý',
     material: carcassMaterial,
-    baseOrigin: vec3(W, ySideBottom, D),
+    baseOrigin: vec3(W, ySideBottom, rightMaxZ),
     axisU: WORLD_POS_Y,
     spanU: sideHeight,
     axisV: WORLD_NEG_Z,
-    spanV: mainDepth,
+    spanV: rightDepth,
     exposure: {
       frontEdge: edgeDefaults.frontMm,
       rearEdge: sideRearEdgeMm,
@@ -403,11 +462,11 @@ export function buildCarcassPanels(
     role: 'dno',
     name: 'Dno',
     material: carcassMaterial,
-    baseOrigin: vec3(xBottomMin, hPlinth, D),
+    baseOrigin: vec3(xBottomMin, hPlinth, bottomMaxZ),
     axisU: WORLD_POS_X,
     spanU: bottomWidth,
     axisV: WORLD_NEG_Z,
-    spanV: mainDepth,
+    spanV: bottomDepth,
     exposure: {
       frontEdge: edgeDefaults.frontMm,
       rearEdge: isOverlayBack ? 0 : edgeDefaults.rearExposedMm,
@@ -446,7 +505,7 @@ export function buildCarcassPanels(
       axisU: WORLD_POS_X,
       spanU: topWidth,
       axisV: WORLD_POS_Z,
-      spanV: mainDepth,
+      spanV: topDepth,
       exposure: {
         frontEdge: edgeDefaults.frontMm,
         rearEdge: isOverlayBack ? 0 : edgeDefaults.rearExposedMm,
@@ -470,7 +529,7 @@ export function buildCarcassPanels(
       role: 'trnoz',
       name: 'Trnož přední',
       material: carcassMaterial,
-      baseOrigin: vec3(tC, H, D - stretcherDepth),
+      baseOrigin: vec3(tC, H, roundMm(topMaxZ - stretcherDepth)),
       axisU: WORLD_POS_X,
       spanU: stretcherSpanX,
       axisV: WORLD_POS_Z,
@@ -658,7 +717,9 @@ export function buildCarcassPanels(
     const xSoklMin = isInsetBetweenSides ? tC : 0;
     const xSoklMax = isInsetBetweenSides ? W - tC : W;
     const soklWidth = roundMm(xSoklMax - xSoklMin);
-    const zFrontFace = roundMm(D - Math.max(0, cabinet.plinth.frontRecessMm));
+    const zFrontFace = roundMm(
+      Math.min(D - Math.max(0, cabinet.plinth.frontRecessMm), bottomMaxZ),
+    );
     const sideEndEdge: EdgeBandingThicknessMm = isInsetBetweenSides ? 0 : edgeDefaults.frontMm;
 
     const soklPredni = instantiatePanel({
@@ -739,6 +800,10 @@ export function buildCarcassPanels(
       backCutWidthZMm,
       backCutDepthMm,
       backCenterlineZMm,
+      frontFraming,
+      hasAnyFramingWall: anyFramingWall,
+      frontRecessDepthMm,
+      interiorFrontZMm,
     },
   };
 }

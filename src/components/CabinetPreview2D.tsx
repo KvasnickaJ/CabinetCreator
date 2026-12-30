@@ -1,11 +1,19 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import {
   type Box3D,
   type CabinetCalculationResult,
   type CalculatedPanel,
   faceCoordsToHorni,
+  getDefaultMaterialsCatalog,
   localToWorld,
 } from '../engine';
+import type { MaterialItem } from '../types/cabinet';
+import {
+  computeQuadTextureProjection,
+  getDirectionalFaceShade,
+  getMaterialTextureEntry,
+  type MaterialTextureEntry,
+} from '../utils/materialTextures';
 import {
   type CabinetPlacement,
   type CabinetWorldBox,
@@ -24,12 +32,15 @@ export type PreviewViewMode = '3d' | 'both-2d';
 
 interface CabinetPreview2DProps {
   calculation: CabinetCalculationResult;
+  materialsCatalog?: MaterialItem[];
   selectedPanelId?: string;
   onSelectPanel?: (panelId: string) => void;
   selectedZoneId?: string;
   onSelectZone?: (zoneId: string) => void;
   hideFronts?: boolean;
   onToggleHideFronts?: () => void;
+  showTextures?: boolean;
+  onToggleShowTextures?: () => void;
   viewMode?: PreviewViewMode;
   onViewModeChange?: (mode: PreviewViewMode) => void;
 }
@@ -60,6 +71,25 @@ interface RenderBoxItem {
     | 'drawer-box'
     | 'drawer-rail';
   isSelected: boolean;
+  textureEntry?: MaterialTextureEntry;
+  panelWorldOrigin?: Vec3;
+  panelWorldAxisX?: Vec3;
+  panelWorldAxisY?: Vec3;
+  panelWorldAxisZ?: Vec3;
+  panelLengthMm?: number;
+  panelWidthMm?: number;
+}
+
+interface QuadTextureMeta {
+  isBroadFace: boolean;
+  isSelected: boolean;
+  entry: MaterialTextureEntry;
+  panelWorldBox: Box3D;
+  panelWorldOrigin: Vec3;
+  panelWorldAxisX: Vec3;
+  panelWorldAxisY: Vec3;
+  panelLengthMm: number;
+  panelWidthMm: number;
 }
 
 interface ProjectedPoint {
@@ -86,6 +116,7 @@ interface BspQuad {
   instanceId?: string;
   panelId?: string;
   title: string;
+  textureMeta?: QuadTextureMeta;
 }
 
 interface BspNode {
@@ -219,12 +250,63 @@ function norm3(v: Vec3): Vec3 {
   return { x: v.x / len, y: v.y / len, z: v.z / len };
 }
 
+function buildMaterialsMap(catalog?: MaterialItem[]): Map<number, MaterialItem> {
+  const list = catalog ?? getDefaultMaterialsCatalog();
+  return new Map(list.map((m) => [m.id, m]));
+}
+
+function resolvePanelMaterialItem(
+  panel: CalculatedPanel,
+  calculation: CabinetCalculationResult,
+  materialsById?: Map<number, MaterialItem>,
+): MaterialItem {
+  const fromCatalog = materialsById?.get(panel.materialId);
+  if (fromCatalog) return fromCatalog;
+  if (panel.materialId === calculation.frontMaterial.id) return calculation.frontMaterial;
+  if (panel.materialId === calculation.backMaterial.id) return calculation.backMaterial;
+  if (panel.materialId === calculation.drawerMaterial.id) return calculation.drawerMaterial;
+  return calculation.carcassMaterial;
+}
+
+function buildQuadTextureMeta(
+  item: RenderBoxItem,
+  axis: AxisName,
+): QuadTextureMeta | undefined {
+  if (
+    !item.textureEntry ||
+    !item.panelWorldOrigin ||
+    !item.panelWorldAxisX ||
+    !item.panelWorldAxisY ||
+    !item.panelWorldAxisZ ||
+    item.panelLengthMm === undefined ||
+    item.panelWidthMm === undefined
+  ) {
+    return undefined;
+  }
+  const isBroadFace = Math.abs(item.panelWorldAxisZ[axis]) > 0.85;
+  return {
+    isBroadFace,
+    isSelected: item.isSelected,
+    entry: item.textureEntry,
+    panelWorldBox: item.box,
+    panelWorldOrigin: item.panelWorldOrigin,
+    panelWorldAxisX: item.panelWorldAxisX,
+    panelWorldAxisY: item.panelWorldAxisY,
+    panelLengthMm: item.panelLengthMm,
+    panelWidthMm: item.panelWidthMm,
+  };
+}
+
 function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
   const { minX, maxX, minY, maxY, minZ, maxZ } = item.box;
   const baseColor = getBoxBaseColor(item.kind, item.isSelected);
   const stroke = getBoxStrokeColor(item.kind, item.isSelected);
   const strokeWidth = item.isSelected ? 1.5 : 0.9;
   const allEdges: [boolean, boolean, boolean, boolean] = [true, true, true, true];
+
+  const metaX = buildQuadTextureMeta(item, 'x');
+  const metaY = buildQuadTextureMeta(item, 'y');
+  const metaZ = buildQuadTextureMeta(item, 'z');
 
   return [
     {
@@ -244,6 +326,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
+      textureMeta: metaX,
     },
     {
       id: `${item.id}:-x`,
@@ -262,6 +345,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
+      textureMeta: metaX,
     },
     {
       id: `${item.id}:+y`,
@@ -280,6 +364,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
+      textureMeta: metaY,
     },
     {
       id: `${item.id}:-y`,
@@ -298,6 +383,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
+      textureMeta: metaY,
     },
     {
       id: `${item.id}:+z`,
@@ -316,6 +402,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
+      textureMeta: metaZ,
     },
     {
       id: `${item.id}:-z`,
@@ -334,6 +421,7 @@ function boxToBspQuads(item: RenderBoxItem): BspQuad[] {
       instanceId: item.instanceId,
       panelId: item.panelId,
       title: item.title,
+      textureMeta: metaZ,
     },
   ];
 }
@@ -679,6 +767,7 @@ function buildCabinetRenderBoxes(
     instanceId?: string;
     instanceLabel?: string;
     hideFronts?: boolean;
+    materialsById?: Map<number, MaterialItem>;
   } = {},
 ): RenderBoxItem[] {
   const { cabinet, geometry, panels, frontVisuals } = calculation;
@@ -711,19 +800,29 @@ function buildCabinetRenderBoxes(
                     ? 'divider'
                     : 'carcass';
 
+    const panelMaterial = resolvePanelMaterialItem(panel, calculation, options.materialsById);
+    const textureEntry = getMaterialTextureEntry(panelMaterial);
+
     return {
       id: `${resolvedInstanceId}:${panel.id}`,
       cabinetId: cabinet.id,
       instanceId: resolvedInstanceId,
       panelId: panel.id,
       label: panel.name,
-      title: `${resolvedLabel} · ${panel.name}: ${panel.lengthMm} × ${panel.widthMm} × ${panel.thicknessMm} mm`,
+      title: `${resolvedLabel} · ${panel.name}: ${panel.lengthMm} × ${panel.widthMm} × ${panel.thicknessMm} mm (${panelMaterial.name})`,
       box: transformBoxByPlacement(buildVisualBoxForPanel(panel, calculation), W, D, placement),
       kind,
       isSelected:
         options.isCabinetHighlighted !== undefined
           ? options.isCabinetHighlighted && panel.role !== 'zada'
           : panel.id === options.selectedPanelId,
+      textureEntry,
+      panelWorldOrigin: transformPointByPlacement(panel.frame3D.origin, W, D, placement),
+      panelWorldAxisX: transformDirByPlacement(panel.frame3D.axisX, placement),
+      panelWorldAxisY: transformDirByPlacement(panel.frame3D.axisY, placement),
+      panelWorldAxisZ: transformDirByPlacement(panel.frame3D.axisZ, placement),
+      panelLengthMm: panel.lengthMm,
+      panelWidthMm: panel.widthMm,
     };
   });
 
@@ -1005,7 +1104,7 @@ function buildCabinetConnectionMarkers(
   const markers: VisibleConnectionMarker3D[] = [];
 
   for (const panel of panels) {
-    if (panel.role === 'zada' || panel.role === 'sokl') continue;
+    if (panel.role === 'zada') continue;
     const az = panel.frame3D.axisZ;
 
     for (const op of panel.cncOperations) {
@@ -1645,8 +1744,309 @@ function renderFrontHardwareForQuad(
   });
 }
 
+function TextureSvgDefs({ prefixId }: { prefixId: string }) {
+  return (
+    <defs>
+      <linearGradient id={`${prefixId}-gloss`} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#ffffff" stopOpacity="0.06" />
+        <stop offset="34%" stopColor="#ffffff" stopOpacity="0.04" />
+        <stop offset="47%" stopColor="#ffffff" stopOpacity="0.54" />
+        <stop offset="56%" stopColor="#ffffff" stopOpacity="0.12" />
+        <stop offset="100%" stopColor="#ffffff" stopOpacity="0.04" />
+      </linearGradient>
+      <linearGradient id={`${prefixId}-matte`} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#ffffff" stopOpacity="0.12" />
+        <stop offset="55%" stopColor="#94a3b8" stopOpacity="0.02" />
+        <stop offset="100%" stopColor="#0f172a" stopOpacity="0.12" />
+      </linearGradient>
+      <pattern id={`${prefixId}-pores`} width="14" height="6" patternUnits="userSpaceOnUse">
+        <line x1="0" y1="2" x2="10" y2="2" stroke="#0f172a" strokeOpacity="0.13" strokeWidth="0.7" />
+        <line x1="5" y1="5" x2="14" y2="5" stroke="#ffffff" strokeOpacity="0.1" strokeWidth="0.6" />
+      </pattern>
+      <pattern id={`${prefixId}-pearl`} width="8" height="8" patternUnits="userSpaceOnUse">
+        <circle cx="2" cy="2" r="0.8" fill="#ffffff" fillOpacity="0.22" />
+        <circle cx="6" cy="5.5" r="0.7" fill="#1e293b" fillOpacity="0.12" />
+      </pattern>
+      <pattern id={`${prefixId}-proc-stone`} width="20" height="20" patternUnits="userSpaceOnUse">
+        <circle cx="5" cy="5" r="1.4" fill="#1e293b" fillOpacity="0.14" />
+        <circle cx="14" cy="11" r="2" fill="#475569" fillOpacity="0.1" />
+        <circle cx="9" cy="17" r="1" fill="#ffffff" fillOpacity="0.16" />
+      </pattern>
+      <pattern id={`${prefixId}-proc-raw`} width="18" height="18" patternUnits="userSpaceOnUse">
+        <line x1="2" y1="4" x2="9" y2="6" stroke="#6b4f2b" strokeOpacity="0.22" strokeWidth="0.8" />
+        <line x1="10" y1="12" x2="16" y2="10" stroke="#6b4f2b" strokeOpacity="0.18" strokeWidth="0.8" />
+      </pattern>
+    </defs>
+  );
+}
+
+function sanitizeSvgId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function formatSvgPoints(pts: readonly { x: number; y: number }[]): string {
+  return pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+}
+
+function renderBspQuadVisuals(params: {
+  q: BspQuad;
+  pts: ProjectedPoint[];
+  showTextures: boolean;
+  defsPrefix: string;
+  failedTextures: ReadonlySet<string>;
+  onTextureError: (path: string) => void;
+}) {
+  const { q, pts, showTextures, defsPrefix, failedTextures, onTextureError } = params;
+  const ptsStr = pts.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' ');
+  const allEdgesStroked =
+    q.strokeEdges[0] && q.strokeEdges[1] && q.strokeEdges[2] && q.strokeEdges[3];
+  const meta = q.textureMeta;
+
+  if (!showTextures || !meta) {
+    return (
+      <>
+        <polygon
+          points={ptsStr}
+          fill={q.fill}
+          stroke={allEdgesStroked ? q.stroke : 'none'}
+          strokeWidth={allEdgesStroked ? q.strokeWidth : 0}
+          strokeLinejoin="round"
+        />
+        {!allEdgesStroked &&
+          ([0, 1, 2, 3] as const).map((edgeIdx) => {
+            if (!q.strokeEdges[edgeIdx]) return null;
+            const a = pts[edgeIdx];
+            const b = pts[(edgeIdx + 1) % 4];
+            return (
+              <line
+                key={edgeIdx}
+                x1={a.sx.toFixed(1)}
+                y1={a.sy.toFixed(1)}
+                x2={b.sx.toFixed(1)}
+                y2={b.sy.toFixed(1)}
+                stroke={q.stroke}
+                strokeWidth={q.strokeWidth}
+                strokeLinecap="round"
+              />
+            );
+          })}
+      </>
+    );
+  }
+
+  const shade = getDirectionalFaceShade(q.axis, q.normalSign);
+  const shadedBase = shadeHexColor(meta.entry.dominantColorHex, shade.factor);
+  const clipBase = `${defsPrefix}-${sanitizeSvgId(q.id)}`;
+  const texPath = meta.entry.texturePath;
+  const canRenderImage = Boolean(texPath && !failedTextures.has(texPath));
+
+  const corners3D = getBspQuadCorners(q);
+  const projection = meta.isBroadFace
+    ? computeQuadTextureProjection({
+        corners3D,
+        projected2D: [
+          { x: pts[0].sx, y: pts[0].sy },
+          { x: pts[1].sx, y: pts[1].sy },
+          { x: pts[2].sx, y: pts[2].sy },
+          { x: pts[3].sx, y: pts[3].sy },
+        ],
+        panelWorldBox: meta.panelWorldBox,
+        panelOriginWorld: meta.panelWorldOrigin,
+        grainAxisWorld: meta.panelWorldAxisX,
+        crossAxisWorld: meta.panelWorldAxisY,
+        panelLengthMm: meta.panelLengthMm,
+        panelWidthMm: meta.panelWidthMm,
+        textureGrainAxis: meta.entry.grainAxis,
+      })
+    : null;
+
+  const edgeStroke = meta.isSelected ? '#065f46' : '#334155';
+  const edgeWidth = meta.isSelected ? 1.6 : 0.75;
+  const edgeOpacity = meta.isSelected ? 1 : 0.65;
+
+  const finishOverlayFill =
+    meta.entry.finishCategory === 'high-gloss' || meta.entry.finishCategory === 'gloss'
+      ? `url(#${defsPrefix}-gloss)`
+      : meta.entry.finishCategory === 'wood-pore' || meta.entry.finishCategory === 'deep-pore'
+        ? `url(#${defsPrefix}-pores)`
+        : meta.entry.finishCategory === 'pearl' || meta.entry.finishCategory === 'stone'
+          ? `url(#${defsPrefix}-pearl)`
+          : meta.entry.finishCategory === 'matte' || meta.entry.finishCategory === 'satin'
+            ? `url(#${defsPrefix}-matte)`
+            : null;
+
+  const finishOverlayOpacity =
+    meta.entry.finishCategory === 'high-gloss' || meta.entry.finishCategory === 'gloss'
+      ? Math.min(0.88, meta.entry.sheenStrength * 0.9)
+      : meta.entry.finishCategory === 'deep-pore'
+        ? 0.55
+        : meta.entry.finishCategory === 'wood-pore'
+          ? 0.36
+          : 0.42;
+
+  return (
+    <>
+      <polygon
+        points={ptsStr}
+        fill={shadedBase}
+        data-face-role={meta.isBroadFace ? 'broad' : 'edge'}
+        data-finish-category={meta.entry.finishCategory}
+      />
+
+      {meta.isBroadFace && projection && canRenderImage && texPath && (
+        <g data-textured-face="image" data-texture-path={texPath}>
+          <defs>
+            <clipPath id={`${clipBase}-q`}>
+              <polygon points={ptsStr} />
+            </clipPath>
+            {projection.triangles.map((tri, triIdx) => (
+              <clipPath key={triIdx} id={`${clipBase}-t${triIdx}`}>
+                <polygon points={formatSvgPoints(tri.clipPoints)} />
+              </clipPath>
+            ))}
+          </defs>
+          <g clipPath={`url(#${clipBase}-q)`}>
+            {projection.triangles.map((tri, triIdx) => (
+              <g key={triIdx} clipPath={`url(#${clipBase}-t${triIdx})`}>
+                <image
+                  href={texPath}
+                  x={0}
+                  y={0}
+                  width={projection.texWidth}
+                  height={projection.texHeight}
+                  preserveAspectRatio="xMidYMid slice"
+                  transform={tri.matrix.matrixString}
+                  onError={() => onTextureError(texPath)}
+                />
+              </g>
+            ))}
+          </g>
+        </g>
+      )}
+
+      {meta.isBroadFace && (!canRenderImage || !projection) && meta.entry.visualKind === 'wood' && projection && (
+        <g data-textured-face="procedural-wood">
+          <defs>
+            <clipPath id={`${clipBase}-pq`}>
+              <polygon points={ptsStr} />
+            </clipPath>
+            {projection.triangles.map((tri, triIdx) => (
+              <clipPath key={triIdx} id={`${clipBase}-pt${triIdx}`}>
+                <polygon points={formatSvgPoints(tri.clipPoints)} />
+              </clipPath>
+            ))}
+          </defs>
+          <g clipPath={`url(#${clipBase}-pq)`}>
+            {projection.triangles.map((tri, triIdx) => (
+              <g key={triIdx} clipPath={`url(#${clipBase}-pt${triIdx})`}>
+                <g transform={tri.matrix.matrixString}>
+                  <g
+                    stroke={meta.entry.accentColorHex}
+                    strokeOpacity={0.55}
+                    strokeWidth={3.5}
+                    fill="none"
+                  >
+                    <path d="M 24 0 Q 32 80 20 160 T 26 256" />
+                    <path d="M 68 0 Q 58 90 74 170 T 66 256" />
+                    <path d="M 118 0 Q 128 70 112 150 T 122 256" />
+                    <path d="M 168 0 Q 158 100 174 185 T 165 256" />
+                    <path d="M 218 0 Q 226 85 212 165 T 220 256" />
+                  </g>
+                </g>
+              </g>
+            ))}
+          </g>
+        </g>
+      )}
+
+      {meta.isBroadFace &&
+        (!canRenderImage || !projection) &&
+        (meta.entry.visualKind === 'stone' || meta.entry.visualKind === 'raw') && (
+          <polygon
+            points={ptsStr}
+            fill={`url(#${defsPrefix}-proc-${meta.entry.visualKind})`}
+            data-textured-face={`procedural-${meta.entry.visualKind}`}
+            className="pointer-events-none"
+          />
+        )}
+
+      {meta.isBroadFace && shade.darknessOpacity > 0 && (
+        <polygon
+          points={ptsStr}
+          fill="#0f172a"
+          fillOpacity={shade.darknessOpacity}
+          className="pointer-events-none"
+        />
+      )}
+
+      {meta.isBroadFace && shade.highlightOpacity > 0 && (
+        <polygon
+          points={ptsStr}
+          fill="#ffffff"
+          fillOpacity={shade.highlightOpacity}
+          className="pointer-events-none"
+        />
+      )}
+
+      {meta.isBroadFace && finishOverlayFill && (
+        <polygon
+          points={ptsStr}
+          fill={finishOverlayFill}
+          fillOpacity={finishOverlayOpacity}
+          className="pointer-events-none"
+        />
+      )}
+
+      {meta.isSelected && (
+        <polygon
+          points={ptsStr}
+          fill="#10b981"
+          fillOpacity={0.28}
+          className="pointer-events-none"
+        />
+      )}
+
+      {allEdgesStroked ? (
+        <polygon
+          points={ptsStr}
+          fill="none"
+          stroke={edgeStroke}
+          strokeOpacity={edgeOpacity}
+          strokeWidth={edgeWidth}
+          strokeLinejoin="round"
+          className="pointer-events-none"
+        />
+      ) : (
+        ([0, 1, 2, 3] as const).map((edgeIdx) => {
+          if (!q.strokeEdges[edgeIdx]) return null;
+          const a = pts[edgeIdx];
+          const b = pts[(edgeIdx + 1) % 4];
+          return (
+            <line
+              key={edgeIdx}
+              x1={a.sx.toFixed(1)}
+              y1={a.sy.toFixed(1)}
+              x2={b.sx.toFixed(1)}
+              y2={b.sy.toFixed(1)}
+              stroke={edgeStroke}
+              strokeOpacity={edgeOpacity}
+              strokeWidth={edgeWidth}
+              strokeLinecap="round"
+              className="pointer-events-none"
+            />
+          );
+        })
+      )}
+    </>
+  );
+}
+
 interface Cabinet3DOrbitViewProps {
   calculation: CabinetCalculationResult;
+  materialsById: Map<number, MaterialItem>;
+  showTextures: boolean;
+  failedTextures: ReadonlySet<string>;
+  onTextureError: (path: string) => void;
   selectedPanelId?: string;
   onSelectPanel?: (panelId: string) => void;
   selectedZoneId?: string;
@@ -1656,12 +2056,17 @@ interface Cabinet3DOrbitViewProps {
 
 function Cabinet3DOrbitView({
   calculation,
+  materialsById,
+  showTextures,
+  failedTextures,
+  onTextureError,
   selectedPanelId,
   onSelectPanel,
   selectedZoneId,
   onSelectZone,
   hideFronts = false,
 }: Cabinet3DOrbitViewProps) {
+  const defsPrefix = `c3d-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [yawDeg, setYawDeg] = useState(34);
   const [pitchDeg, setPitchDeg] = useState(20);
   const [zoom, setZoom] = useState(1);
@@ -1690,9 +2095,13 @@ function Cabinet3DOrbitView({
   const { project, camPos } = camera;
 
   const bspTree = useMemo(() => {
-    const boxes = buildCabinetRenderBoxes(calculation, { selectedPanelId, hideFronts });
+    const boxes = buildCabinetRenderBoxes(calculation, {
+      selectedPanelId,
+      hideFronts,
+      materialsById,
+    });
     return buildBspTree(boxes.flatMap(boxToBspQuads));
-  }, [calculation, selectedPanelId, hideFronts]);
+  }, [calculation, selectedPanelId, hideFronts, materialsById]);
 
   const connectionMarkers = useMemo(
     () => buildCabinetConnectionMarkers(calculation),
@@ -1890,6 +2299,7 @@ function Cabinet3DOrbitView({
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
           preserveAspectRatio="xMidYMid meet"
+          data-textured-mode={showTextures ? 'textures' : 'technical'}
           className={`block h-full w-full select-none touch-none bg-gradient-to-b from-slate-50 via-white to-slate-100/90 ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
@@ -1911,6 +2321,7 @@ function Cabinet3DOrbitView({
             setZoom((z) => Math.max(0.6, Math.min(2.2, Number((z + delta).toFixed(2)))));
           }}
         >
+        <TextureSvgDefs prefixId={defsPrefix} />
         <polygon
           points={`${f0.sx},${f0.sy} ${f1.sx},${f1.sy} ${f2.sx},${f2.sy} ${f3.sx},${f3.sy}`}
           fill="#e2e8f0"
@@ -1922,9 +2333,6 @@ function Cabinet3DOrbitView({
 
         {orderedQuads.map((q) => {
           const pts = getBspQuadCorners(q).map(project);
-          const ptsStr = pts.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' ');
-          const allEdgesStroked =
-            q.strokeEdges[0] && q.strokeEdges[1] && q.strokeEdges[2] && q.strokeEdges[3];
 
           return (
             <g
@@ -1938,31 +2346,14 @@ function Cabinet3DOrbitView({
               className={q.panelId ? 'cursor-pointer' : undefined}
             >
               <title>{q.title}</title>
-              <polygon
-                points={ptsStr}
-                fill={q.fill}
-                stroke={allEdgesStroked ? q.stroke : 'none'}
-                strokeWidth={allEdgesStroked ? q.strokeWidth : 0}
-                strokeLinejoin="round"
-              />
-              {!allEdgesStroked &&
-                ([0, 1, 2, 3] as const).map((edgeIdx) => {
-                  if (!q.strokeEdges[edgeIdx]) return null;
-                  const a = pts[edgeIdx];
-                  const b = pts[(edgeIdx + 1) % 4];
-                  return (
-                    <line
-                      key={edgeIdx}
-                      x1={a.sx.toFixed(1)}
-                      y1={a.sy.toFixed(1)}
-                      x2={b.sx.toFixed(1)}
-                      y2={b.sy.toFixed(1)}
-                      stroke={q.stroke}
-                      strokeWidth={q.strokeWidth}
-                      strokeLinecap="round"
-                    />
-                  );
-                })}
+              {renderBspQuadVisuals({
+                q,
+                pts,
+                showTextures,
+                defsPrefix,
+                failedTextures,
+                onTextureError,
+              })}
               {renderVisibleConnectionsForQuad(q, connectionMarkers, project, drawnMarkerIds)}
               {renderShelfPinsForQuad(q, shelfPinMarkers, project, drawnShelfPinIds)}
               {renderFrontHardwareForQuad(q, frontHardwareMarkers, project, drawnFrontMarkerIds)}
@@ -2102,9 +2493,12 @@ function Cabinet3DOrbitView({
 
 interface SetAssemblyPreviewProps {
   cabinets: CabinetCalculationResult[];
+  materialsCatalog?: MaterialItem[];
   placements: Record<string, CabinetPlacement>;
   selectedCabinetId: string;
   hideFronts?: boolean;
+  showTextures?: boolean;
+  onToggleShowTextures?: () => void;
   onSelectCabinet: (cabinetId: string) => void;
   onChangePlacement: (cabinetId: string, placement: CabinetPlacement) => void;
   onArrangeInRow: () => void;
@@ -2161,13 +2555,30 @@ function intersectRayPlane(
 
 export function SetAssemblyPreview({
   cabinets,
+  materialsCatalog,
   placements,
   selectedCabinetId,
   hideFronts = false,
+  showTextures: controlledShowTextures,
+  onToggleShowTextures,
   onSelectCabinet,
   onChangePlacement,
   onArrangeInRow,
 }: SetAssemblyPreviewProps) {
+  const defsPrefix = `set3d-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const [internalShowTextures, setInternalShowTextures] = useState(true);
+  const [failedTextures, setFailedTextures] = useState<Set<string>>(() => new Set());
+  const showTextures = controlledShowTextures ?? internalShowTextures;
+  const markTextureFailed = (path: string) => {
+    setFailedTextures((prev) => {
+      if (prev.has(path)) return prev;
+      const next = new Set(prev);
+      next.add(path);
+      return next;
+    });
+  };
+  const materialsById = useMemo(() => buildMaterialsMap(materialsCatalog), [materialsCatalog]);
+
   const [yawDeg, setYawDeg] = useState(32);
   const [pitchDeg, setPitchDeg] = useState(22);
   const [zoom, setZoom] = useState(1);
@@ -2271,10 +2682,11 @@ export function SetAssemblyPreview({
         instanceId: inst.instanceId,
         instanceLabel: inst.label,
         hideFronts,
+        materialsById,
       }),
     );
     return buildBspTree(allBoxes.flatMap(boxToBspQuads));
-  }, [setInstances, normalizedPlacements, effectiveSelectedInstanceId, hideFronts]);
+  }, [setInstances, normalizedPlacements, effectiveSelectedInstanceId, hideFronts, materialsById]);
 
   const connectionMarkers = useMemo(
     () =>
@@ -2785,6 +3197,39 @@ export function SetAssemblyPreview({
           >
             Srovnat do řady
           </button>
+
+          {controlledShowTextures === undefined && (
+            <div
+              className="inline-flex rounded border border-slate-300 bg-white p-0.5"
+              role="group"
+              aria-label="Režim zobrazení materiálů"
+            >
+              <button
+                type="button"
+                aria-pressed={showTextures}
+                onClick={() => (onToggleShowTextures ? onToggleShowTextures() : setInternalShowTextures(true))}
+                className={`rounded px-2 py-0.5 font-semibold transition ${
+                  showTextures
+                    ? 'bg-emerald-700 text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Reálné textury
+              </button>
+              <button
+                type="button"
+                aria-pressed={!showTextures}
+                onClick={() => (onToggleShowTextures ? onToggleShowTextures() : setInternalShowTextures(false))}
+                className={`rounded px-2 py-0.5 font-semibold transition ${
+                  !showTextures
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Technický pohled
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-slate-600">
@@ -2808,6 +3253,7 @@ export function SetAssemblyPreview({
           ref={svgRef}
           viewBox={`0 0 ${svgW} ${svgH}`}
           preserveAspectRatio="xMidYMid meet"
+          data-textured-mode={showTextures ? 'textures' : 'technical'}
           className={`block h-full w-full select-none touch-none bg-gradient-to-b from-slate-50 via-white to-slate-100/90 ${
             dragKind === 'cabinet'
               ? 'cursor-move'
@@ -2828,6 +3274,7 @@ export function SetAssemblyPreview({
             setZoom((z) => Math.max(0.5, Math.min(2.2, Number((z + delta).toFixed(2)))));
           }}
         >
+          <TextureSvgDefs prefixId={defsPrefix} />
           {/* Back Wall (Z = 0) and Floor (Y = 0) */}
           {viewingWallFront && (
             <g className="pointer-events-none">
@@ -2886,9 +3333,6 @@ export function SetAssemblyPreview({
 
           {orderedQuads.map((q) => {
             const pts = getBspQuadCorners(q).map(project);
-            const ptsStr = pts.map((p) => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' ');
-            const allEdgesStroked =
-              q.strokeEdges[0] && q.strokeEdges[1] && q.strokeEdges[2] && q.strokeEdges[3];
 
             return (
               <g
@@ -2902,31 +3346,14 @@ export function SetAssemblyPreview({
                 className={q.instanceId || q.cabinetId ? 'cursor-move' : undefined}
               >
                 <title>{q.title}</title>
-                <polygon
-                  points={ptsStr}
-                  fill={q.fill}
-                  stroke={allEdgesStroked ? q.stroke : 'none'}
-                  strokeWidth={allEdgesStroked ? q.strokeWidth : 0}
-                  strokeLinejoin="round"
-                />
-                {!allEdgesStroked &&
-                  ([0, 1, 2, 3] as const).map((edgeIdx) => {
-                    if (!q.strokeEdges[edgeIdx]) return null;
-                    const a = pts[edgeIdx];
-                    const b = pts[(edgeIdx + 1) % 4];
-                    return (
-                      <line
-                        key={edgeIdx}
-                        x1={a.sx.toFixed(1)}
-                        y1={a.sy.toFixed(1)}
-                        x2={b.sx.toFixed(1)}
-                        y2={b.sy.toFixed(1)}
-                        stroke={q.stroke}
-                        strokeWidth={q.strokeWidth}
-                        strokeLinecap="round"
-                      />
-                    );
-                  })}
+                {renderBspQuadVisuals({
+                  q,
+                  pts,
+                  showTextures,
+                  defsPrefix,
+                  failedTextures,
+                  onTextureError: markTextureFailed,
+                })}
                 {renderVisibleConnectionsForQuad(q, connectionMarkers, project, drawnSetMarkerIds)}
                 {renderShelfPinsForQuad(q, setShelfPinMarkers, project, drawnSetPinIds)}
                 {renderFrontHardwareForQuad(q, setFrontHardwareMarkers, project, drawnSetFrontMarkerIds)}
@@ -3013,6 +3440,10 @@ export function SetAssemblyPreview({
 
 interface TechnicalDrawing2DProps {
   calculation: CabinetCalculationResult;
+  materialsById: Map<number, MaterialItem>;
+  showTextures: boolean;
+  failedTextures: ReadonlySet<string>;
+  onTextureError: (path: string) => void;
   selectedPanelId?: string;
   onSelectPanel?: (panelId: string) => void;
   selectedZoneId?: string;
@@ -3022,12 +3453,17 @@ interface TechnicalDrawing2DProps {
 
 function TechnicalDrawing2D({
   calculation,
+  materialsById,
+  showTextures,
+  failedTextures,
+  onTextureError,
   selectedPanelId,
   onSelectPanel,
   selectedZoneId,
   onSelectZone,
   hideFronts = false,
 }: TechnicalDrawing2DProps) {
+  const defsPrefix = `t2d-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const { cabinet, geometry, panels, carcassMaterial, backMaterial, zones, frontVisuals } =
     calculation;
   const W = Math.max(100, geometry.outerWidthMm);
@@ -3058,6 +3494,50 @@ function TechnicalDrawing2D({
   const visible2DPanels = hideFronts
     ? panels.filter((p) => !isFrontPanel(p))
     : panels;
+
+  const panelPatternDefs = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        patternId: string;
+        entry: MaterialTextureEntry;
+        rotate90: boolean;
+      }
+    >();
+    for (const panel of visible2DPanels) {
+      const mat = resolvePanelMaterialItem(panel, calculation, materialsById);
+      const entry = getMaterialTextureEntry(mat);
+      const horizontalGrain = Math.abs(panel.frame3D.axisX.x) > 0.7 || Math.abs(panel.frame3D.axisX.z) > 0.7;
+      const rotate90 =
+        entry.grainAxis === 'vertical'
+          ? horizontalGrain
+          : entry.grainAxis === 'horizontal'
+            ? !horizontalGrain
+            : false;
+      const key = `${mat.id}:${rotate90 ? 'H' : 'V'}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          patternId: `${defsPrefix}-pat-${mat.id}-${rotate90 ? 'H' : 'V'}`,
+          entry,
+          rotate90,
+        });
+      }
+    }
+    return map;
+  }, [visible2DPanels, calculation, materialsById, defsPrefix]);
+
+  const get2DPanelPatternInfo = (panel: CalculatedPanel) => {
+    const mat = resolvePanelMaterialItem(panel, calculation, materialsById);
+    const entry = getMaterialTextureEntry(mat);
+    const horizontalGrain = Math.abs(panel.frame3D.axisX.x) > 0.7 || Math.abs(panel.frame3D.axisX.z) > 0.7;
+    const rotate90 =
+      entry.grainAxis === 'vertical'
+        ? horizontalGrain
+        : entry.grainAxis === 'horizontal'
+          ? !horizontalGrain
+          : false;
+    return panelPatternDefs.get(`${mat.id}:${rotate90 ? 'H' : 'V'}`);
+  };
 
   const orderedForFront = [...visible2DPanels].sort((a, b) => {
     const rank = (p: CalculatedPanel) =>
@@ -3192,12 +3672,18 @@ function TechnicalDrawing2D({
         <svg
           viewBox={`0 0 ${sheetW} ${sheetH}`}
           preserveAspectRatio="xMidYMid meet"
+          data-textured-mode={showTextures ? 'textures' : 'technical'}
           className="block h-full w-full bg-white"
           role="img"
           aria-label={`Technický výkres 2D pohled zepředu a boční řez skříňky ${cabinet.name}`}
           onClick={() => onSelectPanel?.('')}
         >
         <defs>
+          <linearGradient id={`${defsPrefix}-gloss`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.06" />
+            <stop offset="47%" stopColor="#ffffff" stopOpacity="0.48" />
+            <stop offset="100%" stopColor="#ffffff" stopOpacity="0.04" />
+          </linearGradient>
           <pattern id="tech-grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
             <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#f1f5f9" strokeWidth="0.7" />
           </pattern>
@@ -3233,6 +3719,46 @@ function TechnicalDrawing2D({
           >
             <path d="M 0 2 L 10 5 L 0 8 z" fill="#1e293b" />
           </marker>
+          {Array.from(panelPatternDefs.values()).map(({ patternId, entry, rotate90 }) => {
+            const canUseImg = Boolean(entry.texturePath && !failedTextures.has(entry.texturePath));
+            return (
+              <pattern
+                key={patternId}
+                id={patternId}
+                width="80"
+                height="80"
+                patternUnits="userSpaceOnUse"
+                patternTransform={rotate90 ? 'rotate(90 40 40)' : undefined}
+              >
+                <rect width="80" height="80" fill={entry.dominantColorHex} />
+                {canUseImg && entry.texturePath ? (
+                  <image
+                    href={entry.texturePath}
+                    x="0"
+                    y="0"
+                    width="80"
+                    height="80"
+                    preserveAspectRatio="xMidYMid slice"
+                    onError={() => onTextureError(entry.texturePath!)}
+                  />
+                ) : entry.visualKind === 'wood' ? (
+                  <g stroke={entry.accentColorHex} strokeOpacity="0.55" strokeWidth="1.2" fill="none">
+                    <path d="M 10 0 Q 15 25 8 50 T 12 80" />
+                    <path d="M 32 0 Q 26 30 35 60 T 30 80" />
+                    <path d="M 54 0 Q 60 22 50 48 T 56 80" />
+                    <path d="M 72 0 Q 66 28 74 58 T 70 80" />
+                  </g>
+                ) : entry.visualKind === 'stone' ? (
+                  <g fill={entry.accentColorHex} fillOpacity="0.35">
+                    <circle cx="16" cy="18" r="2.2" />
+                    <circle cx="46" cy="34" r="3" />
+                    <circle cx="64" cy="14" r="1.8" />
+                    <circle cx="28" cy="64" r="2.5" />
+                  </g>
+                ) : null}
+              </pattern>
+            );
+          })}
         </defs>
 
         <rect x="0" y="0" width={sheetW} height={sheetH} fill="url(#tech-grid-major)" />
@@ -3327,6 +3853,20 @@ function TechnicalDrawing2D({
             const h = Math.max(1.5, (b.maxY - b.minY) * sharedScale);
             const isSelected = panel.id === selectedPanelId;
             const isBack = panel.role === 'zada';
+            const patInfo = showTextures ? get2DPanelPatternInfo(panel) : undefined;
+            const isBroadFrontFace = isFrontPanel(panel) || isBack || panel.role === 'sokl';
+            const fillValue =
+              showTextures && patInfo
+                ? isBroadFrontFace
+                  ? `url(#${patInfo.patternId})`
+                  : shadeHexColor(patInfo.entry.dominantColorHex, 0.9)
+                : getPanelFill(panel, isSelected);
+            const isGlossy =
+              showTextures &&
+              patInfo &&
+              isBroadFrontFace &&
+              (patInfo.entry.finishCategory === 'high-gloss' ||
+                patInfo.entry.finishCategory === 'gloss');
 
             return (
               <g
@@ -3345,12 +3885,34 @@ function TechnicalDrawing2D({
                   y={y}
                   width={w}
                   height={h}
-                  fill={getPanelFill(panel, isSelected)}
-                  fillOpacity={isBack ? 0.55 : panel.role === 'sokl' ? 0.85 : 0.95}
+                  fill={fillValue}
+                  fillOpacity={isBack ? 0.68 : panel.role === 'sokl' ? 0.9 : 0.98}
                   stroke={getPanelStroke(panel, isSelected)}
                   strokeWidth={isSelected ? 2 : 1.1}
                   strokeDasharray={isBack ? '4 2' : undefined}
+                  data-textured-2d={showTextures && isBroadFrontFace ? 'true' : undefined}
                 />
+                {isGlossy && (
+                  <rect
+                    x={x}
+                    y={y}
+                    width={w}
+                    height={h}
+                    fill={`url(#${defsPrefix}-gloss)`}
+                    className="pointer-events-none"
+                  />
+                )}
+                {showTextures && isSelected && (
+                  <rect
+                    x={x}
+                    y={y}
+                    width={w}
+                    height={h}
+                    fill="#10b981"
+                    fillOpacity={0.28}
+                    className="pointer-events-none"
+                  />
+                )}
               </g>
             );
           })}
@@ -3815,6 +4377,26 @@ function TechnicalDrawing2D({
               panel.role === 'pricka' && panel.id.includes(':pricka-');
             const isAdjShelf = isAdjustableShelfPanel(panel);
             const isSelected = panel.id === selectedPanelId;
+            const patInfo = showTextures ? get2DPanelPatternInfo(panel) : undefined;
+            const sideFill = showTextures && patInfo
+              ? isSide
+                ? `url(#${patInfo.patternId})`
+                : isVerticalDivider
+                  ? 'none'
+                  : patInfo.entry.dominantColorHex
+              : isSide || isVerticalDivider
+                ? 'none'
+                : getPanelFill(panel, isSelected);
+            const sideFillOpacity =
+              showTextures && patInfo
+                ? isSide
+                  ? 0.16
+                  : isVerticalDivider
+                    ? 0
+                    : 0.92
+                : isSide || isVerticalDivider
+                  ? 0
+                  : 0.92;
 
             return (
               <g
@@ -3833,8 +4415,8 @@ function TechnicalDrawing2D({
                   y={y}
                   width={w}
                   height={h}
-                  fill={isSide || isVerticalDivider ? 'none' : getPanelFill(panel, isSelected)}
-                  fillOpacity={isSide || isVerticalDivider ? 0 : 0.92}
+                  fill={sideFill}
+                  fillOpacity={sideFillOpacity}
                   stroke={getPanelStroke(panel, isSelected)}
                   strokeWidth={isSelected ? 2 : isVerticalDivider ? 0.9 : 1.1}
                   strokeDasharray={isSide ? '6 3' : isVerticalDivider ? '3 3' : undefined}
@@ -4175,21 +4757,36 @@ function TechnicalDrawing2D({
 
 export function CabinetPreview2D({
   calculation,
+  materialsCatalog,
   selectedPanelId,
   onSelectPanel,
   selectedZoneId,
   onSelectZone,
   hideFronts: controlledHideFronts,
   onToggleHideFronts,
+  showTextures: controlledShowTextures,
+  onToggleShowTextures,
   viewMode: controlledViewMode,
   onViewModeChange,
 }: CabinetPreview2DProps) {
   const [internalViewMode, setInternalViewMode] = useState<PreviewViewMode>('3d');
   const [internalHideFronts, setInternalHideFronts] = useState(false);
+  const [internalShowTextures, setInternalShowTextures] = useState(true);
+  const [failedTextures, setFailedTextures] = useState<Set<string>>(() => new Set());
   const viewMode = controlledViewMode ?? internalViewMode;
   const setViewMode = onViewModeChange ?? setInternalViewMode;
   const hideFronts = controlledHideFronts ?? internalHideFronts;
   const toggleHideFronts = onToggleHideFronts ?? (() => setInternalHideFronts((v) => !v));
+  const showTextures = controlledShowTextures ?? internalShowTextures;
+  const materialsById = useMemo(() => buildMaterialsMap(materialsCatalog), [materialsCatalog]);
+  const markTextureFailed = (path: string) => {
+    setFailedTextures((prev) => {
+      if (prev.has(path)) return prev;
+      const next = new Set(prev);
+      next.add(path);
+      return next;
+    });
+  };
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Přehled skříňky 3D a 2D výkres">
@@ -4229,6 +4826,42 @@ export function CabinetPreview2D({
                 );
               })}
             </div>
+            {controlledShowTextures === undefined && (
+              <div
+                className="inline-flex rounded border border-slate-300 bg-white p-0.5"
+                role="group"
+                aria-label="Režim zobrazení materiálů"
+              >
+                <button
+                  type="button"
+                  aria-pressed={showTextures}
+                  onClick={() =>
+                    onToggleShowTextures ? onToggleShowTextures() : setInternalShowTextures(true)
+                  }
+                  className={`rounded px-2 py-0.5 text-xs font-semibold transition ${
+                    showTextures
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Reálné textury
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!showTextures}
+                  onClick={() =>
+                    onToggleShowTextures ? onToggleShowTextures() : setInternalShowTextures(false)
+                  }
+                  className={`rounded px-2 py-0.5 text-xs font-semibold transition ${
+                    !showTextures
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Technický pohled
+                </button>
+              </div>
+            )}
             <button
               type="button"
               aria-pressed={hideFronts}
@@ -4248,6 +4881,10 @@ export function CabinetPreview2D({
       {viewMode === '3d' ? (
         <Cabinet3DOrbitView
           calculation={calculation}
+          materialsById={materialsById}
+          showTextures={showTextures}
+          failedTextures={failedTextures}
+          onTextureError={markTextureFailed}
           selectedPanelId={selectedPanelId}
           onSelectPanel={onSelectPanel}
           selectedZoneId={selectedZoneId}
@@ -4257,6 +4894,10 @@ export function CabinetPreview2D({
       ) : (
         <TechnicalDrawing2D
           calculation={calculation}
+          materialsById={materialsById}
+          showTextures={showTextures}
+          failedTextures={failedTextures}
+          onTextureError={markTextureFailed}
           selectedPanelId={selectedPanelId}
           onSelectPanel={onSelectPanel}
           selectedZoneId={selectedZoneId}

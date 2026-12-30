@@ -402,11 +402,11 @@ describe('Carcass geometry, cut list dimensions, back grooves/rabbets, edging & 
     const hwMap = new Map(result.bom.hardware.map((h) => [h.code, h.quantity]));
 
     // cab1 (qty 2): 4 seams × 3 pairs = 12 Excentr + 12 separate dowels per cab -> 24 × M0901956, 24 × M0900133, 24 × M1200015
-    // cab2 (qty 1): kolik-installed adds 0 separate M1200015; bottom has 2 seams × 2 pairs = 4 Confirmats + 4 stretcher seams × 1 pair = 4 Confirmats -> 8 × M0100070
+    // cab2 (qty 1): kolik-installed adds 0 separate M1200015; bottom has 2 seams × 2 pairs = 4 Confirmats + 4 stretcher seams × 1 pair = 4 Confirmats + 4 plinth seams (front & rear) × 1 pair = 4 Confirmats -> 12 × M0100070
     expect(hwMap.get('M0901956')).toBe(24);
     expect(hwMap.get('M0900133')).toBe(24);
     expect(hwMap.get('M1200015')).toBe(24);
-    expect(hwMap.get('M0100070')).toBe(8);
+    expect(hwMap.get('M0100070')).toBe(12);
 
     // Legs for cab1 (width 600 <= 1000 -> 4 legs + 2 clips per cab × 2 cabs = 8 × M0901757, 4 × M0901150)
     // cab2 is boky-na-zem -> 0 legs

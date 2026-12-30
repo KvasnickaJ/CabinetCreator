@@ -2,19 +2,22 @@ import { useMemo } from 'react';
 import {
   addDrawerToZone,
   type CalculatedZone,
+  computeAvailableDrawerDepthMm,
   computeEdgeOverlayExtensionMm,
   computeHingeCountForHeight,
   createDefaultFourSideOverlay,
   createDefaultZoneDoorConfig,
   createDefaultZoneDrawersConfig,
   createEmptyInteriorZone,
-  DEFAULT_FRONT_BUFFER_Z_MM,
+  createSmartZoneOverlaysForFraming,
   DEFAULT_FRONT_GAP_MM,
   findLayoutNodeById,
   getAvailableDrawerLengths,
   getAvailableDrawerSideHeights,
+  isSharedInteriorDividerPanelId,
   listHandleOptions,
   listHingeOptions,
+  normalizeOuterCarcassFrontFraming,
   removeDrawerFromZone,
   selectBestDrawerSlide,
   setZoneFront,
@@ -37,6 +40,7 @@ import type {
   LayoutNode,
   LayoutZoneNode,
   MaterialItem,
+  OuterCarcassFrontFraming,
   SplitSizingMode,
   ZoneDrawerItem,
   ZoneFrontConfig,
@@ -45,18 +49,39 @@ import { collectFrontPanelKeyMap } from '../utils/storage';
 
 const DEFAULT_UI_FRONT_GAP_MM = 3;
 
-function isSharedInteriorDividerId(panelId: string | null): boolean {
-  if (!panelId) return false;
-  return /:pricka-\d+$/.test(panelId) || /:pevna-prepazka-\d+$/.test(panelId);
+function getZoneWallPanelIdForEdge(
+  zone: CalculatedZone,
+  edge: keyof FourSideOverlay,
+): string | null {
+  switch (edge) {
+    case 'top':
+      return zone.topWallPanelId;
+    case 'bottom':
+      return zone.bottomWallPanelId;
+    case 'left':
+      return zone.leftWallPanelId;
+    case 'right':
+      return zone.rightWallPanelId;
+  }
 }
 
-function createSmartDefaultZoneOverlays(zone: CalculatedZone): FourSideOverlay {
-  return {
-    top: isSharedInteriorDividerId(zone.topWallPanelId) ? 'polonaložená' : 'naložená',
-    bottom: isSharedInteriorDividerId(zone.bottomWallPanelId) ? 'polonaložená' : 'naložená',
-    left: isSharedInteriorDividerId(zone.leftWallPanelId) ? 'polonaložená' : 'naložená',
-    right: isSharedInteriorDividerId(zone.rightWallPanelId) ? 'polonaložená' : 'naložená',
-  };
+function detectOuterWallFramingMismatches(
+  zone: CalculatedZone | null | undefined,
+  overlays: FourSideOverlay,
+  framing: OuterCarcassFrontFraming,
+): Array<keyof FourSideOverlay> {
+  if (!zone) return [];
+  const mismatched: Array<keyof FourSideOverlay> = [];
+  for (const edge of ['top', 'bottom', 'left', 'right'] as const) {
+    const wallId = getZoneWallPanelIdForEdge(zone, edge);
+    if (isSharedInteriorDividerPanelId(wallId)) continue;
+    const frontIsInset = overlays[edge] === 'vložená';
+    const carcassIsInset = framing[edge] === 'vložená';
+    if (frontIsInset !== carcassIsInset) {
+      mismatched.push(edge);
+    }
+  }
+  return mismatched;
 }
 
 const MOUNT_TYPE_OPTIONS: Array<{ value: DoorMountType; label: string }> = [
@@ -83,6 +108,8 @@ interface FourSideOverlayGridProps {
   idPrefix: string;
   overlays: FourSideOverlay;
   zone?: CalculatedZone | null;
+  frontFraming?: OuterCarcassFrontFraming;
+  onSyncFraming?: (nextFraming: OuterCarcassFrontFraming) => void;
   onChange: (next: FourSideOverlay) => void;
 }
 
@@ -90,15 +117,30 @@ export function FourSideOverlayGrid({
   idPrefix,
   overlays,
   zone,
+  frontFraming,
+  onSyncFraming,
   onChange,
 }: FourSideOverlayGridProps) {
+  const normFraming = normalizeOuterCarcassFrontFraming(frontFraming);
   const dividerOverlapWarning = Boolean(
     zone &&
-      ((isSharedInteriorDividerId(zone.topWallPanelId) && overlays.top === 'naložená') ||
-        (isSharedInteriorDividerId(zone.bottomWallPanelId) && overlays.bottom === 'naložená') ||
-        (isSharedInteriorDividerId(zone.leftWallPanelId) && overlays.left === 'naložená') ||
-        (isSharedInteriorDividerId(zone.rightWallPanelId) && overlays.right === 'naložená')),
+      ((isSharedInteriorDividerPanelId(zone.topWallPanelId) && overlays.top === 'naložená') ||
+        (isSharedInteriorDividerPanelId(zone.bottomWallPanelId) && overlays.bottom === 'naložená') ||
+        (isSharedInteriorDividerPanelId(zone.leftWallPanelId) && overlays.left === 'naložená') ||
+        (isSharedInteriorDividerPanelId(zone.rightWallPanelId) && overlays.right === 'naložená')),
   );
+  const framingMismatches = detectOuterWallFramingMismatches(zone, overlays, normFraming);
+
+  const handleSyncCarcassToOverlays = () => {
+    if (!zone || !onSyncFraming) return;
+    const nextFraming: OuterCarcassFrontFraming = { ...normFraming };
+    for (const edge of ['top', 'bottom', 'left', 'right'] as const) {
+      const wallId = getZoneWallPanelIdForEdge(zone, edge);
+      if (isSharedInteriorDividerPanelId(wallId)) continue;
+      nextFraming[edge] = overlays[edge] === 'vložená' ? 'vložená' : 'naložená';
+    }
+    onSyncFraming(nextFraming);
+  };
 
   return (
     <div className="space-y-1.5">
@@ -158,10 +200,26 @@ export function FourSideOverlayGrid({
           </span>
           <button
             type="button"
-            onClick={() => onChange(createSmartDefaultZoneOverlays(zone))}
+            onClick={() => onChange(createSmartZoneOverlaysForFraming(zone, normFraming))}
             className="rounded border border-amber-400 bg-white px-1.5 py-0.5 font-semibold text-amber-950 hover:bg-amber-100"
           >
             Nastavit polonaloženou na příčce
+          </button>
+        </div>
+      )}
+
+      {framingMismatches.length > 0 && zone && onSyncFraming && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] text-amber-900">
+          <span>
+            Uložení čela na obvodové stěně neodpovídá hloubce korpusu (vložené / naložené) —
+            přizpůsobte korpus pro odstranění 3D kolize.
+          </span>
+          <button
+            type="button"
+            onClick={handleSyncCarcassToOverlays}
+            className="rounded border border-amber-400 bg-white px-1.5 py-0.5 font-semibold text-amber-950 hover:bg-amber-100"
+          >
+            Přizpůsobit korpus tomuto uložení
           </button>
         </div>
       )}
@@ -348,6 +406,7 @@ interface ZoneFrontsEditorProps {
   onSelectZone: (zoneId: string) => void;
   onSelectPanel?: (panelId: string) => void;
   onChangeInterior: (nextInterior: LayoutNode) => void;
+  onSyncFraming?: (nextFraming: OuterCarcassFrontFraming) => void;
   onOpenFrontMaterialPicker: () => void;
   onOpenDrawerMaterialPicker: () => void;
 }
@@ -374,6 +433,7 @@ export function ZoneFrontsEditor({
   onSelectZone,
   onSelectPanel,
   onChangeInterior,
+  onSyncFraming,
   onOpenFrontMaterialPicker,
   onOpenDrawerMaterialPicker,
 }: ZoneFrontsEditorProps) {
@@ -381,6 +441,7 @@ export function ZoneFrontsEditor({
     () => cabinet.interior ?? createEmptyInteriorZone(),
     [cabinet.interior],
   );
+  const normalizedFrontFraming = normalizeOuterCarcassFrontFraming(cabinet.frontFraming);
 
   const activeZoneCalc = zones.find((z) => z.id === selectedZoneId) ?? zones[0] ?? null;
   const activeZoneNodeRaw = activeZoneCalc
@@ -449,7 +510,7 @@ export function ZoneFrontsEditor({
       onChangeInterior(setZoneFront(root, activeZoneCalc.id, undefined));
       return;
     }
-    const smartOverlays = createSmartDefaultZoneOverlays(activeZoneCalc);
+    const smartOverlays = createSmartZoneOverlaysForFraming(activeZoneCalc, normalizedFrontFraming);
     if (nextKind === 'doors') {
       if (activeFront?.kind === 'doors') return;
       onChangeInterior(
@@ -467,7 +528,25 @@ export function ZoneFrontsEditor({
     if (activeFront?.kind === 'drawers') return;
     const defaultSystem = hardwareProfile.defaultDrawerSystem ?? 'strongbox';
     const defaultSideH: DrawerSideHeightMm = defaultSystem === 'strongbox' ? 140 : 118;
-    const smallSideH: DrawerSideHeightMm = defaultSystem === 'strongbox' ? 86 : 86;
+    const smallSideH: DrawerSideHeightMm = 86;
+    const defaultItems: ZoneDrawerItem[] =
+      activeZoneCalc.clearHeightMm >= 450
+        ? [
+            { id: `${activeZoneCalc.id}-drawer-1`, heightValue: 1, sideHeightMm: defaultSideH },
+            { id: `${activeZoneCalc.id}-drawer-2`, heightValue: 1, sideHeightMm: defaultSideH },
+            { id: `${activeZoneCalc.id}-drawer-3`, heightValue: 1, sideHeightMm: smallSideH },
+          ]
+        : activeZoneCalc.clearHeightMm >= 220
+          ? [
+              {
+                id: `${activeZoneCalc.id}-drawer-1`,
+                heightValue: 1,
+                sideHeightMm:
+                  activeZoneCalc.clearHeightMm >= 320 ? defaultSideH : smallSideH,
+              },
+              { id: `${activeZoneCalc.id}-drawer-2`, heightValue: 1, sideHeightMm: smallSideH },
+            ]
+          : [{ id: `${activeZoneCalc.id}-drawer-1`, heightValue: 1, sideHeightMm: smallSideH }];
     onChangeInterior(
       setZoneFront(
         root,
@@ -476,11 +555,7 @@ export function ZoneFrontsEditor({
           system: defaultSystem,
           overlays: smartOverlays,
           gapMm: DEFAULT_UI_FRONT_GAP_MM,
-          items: [
-            { id: `${activeZoneCalc.id}-drawer-1`, heightValue: 1, sideHeightMm: defaultSideH },
-            { id: `${activeZoneCalc.id}-drawer-2`, heightValue: 1, sideHeightMm: defaultSideH },
-            { id: `${activeZoneCalc.id}-drawer-3`, heightValue: 1, sideHeightMm: smallSideH },
-          ],
+          items: defaultItems,
         }),
       ),
     );
@@ -751,6 +826,8 @@ export function ZoneFrontsEditor({
                 idPrefix="door"
                 overlays={activeFront.overlays}
                 zone={activeZoneCalc}
+                frontFraming={normalizedFrontFraming}
+                onSyncFraming={onSyncFraming}
                 onChange={(nextOverlays) =>
                   onChangeInterior(
                     updateZoneDoorConfig(root, activeZoneCalc.id, { overlays: nextOverlays }),
@@ -1020,6 +1097,8 @@ export function ZoneFrontsEditor({
                 idPrefix="drawer"
                 overlays={activeFront.overlays}
                 zone={activeZoneCalc}
+                frontFraming={normalizedFrontFraming}
+                onSyncFraming={onSyncFraming}
                 onChange={(nextOverlays) =>
                   onChangeInterior(
                     updateZoneDrawersConfig(root, activeZoneCalc.id, { overlays: nextOverlays }),
@@ -1028,16 +1107,15 @@ export function ZoneFrontsEditor({
               />
 
               {(() => {
-                const isInset =
-                  activeFront.overlays.left === 'vložená' &&
-                  activeFront.overlays.right === 'vložená';
-                const availableDepthMm = isInset
-                  ? Math.round(
-                      activeZoneCalc.clearDepthMm -
-                        frontMaterial.thicknessMm -
-                        DEFAULT_FRONT_BUFFER_Z_MM,
-                    )
-                  : Math.round(activeZoneCalc.clearDepthMm);
+                const availableDepthMm = Math.round(
+                  computeAvailableDrawerDepthMm({
+                    cabinetDepthMm: cabinet.depthMm,
+                    zoneMinZ: activeZoneCalc.bounds3D.minZ,
+                    frontThicknessMm: frontMaterial.thicknessMm,
+                    overlays: activeFront.overlays,
+                    frontFraming: normalizedFrontFraming,
+                  }),
+                );
                 const sideHeights = getAvailableDrawerSideHeights(
                   activeFront.system,
                   hardwareCatalog,

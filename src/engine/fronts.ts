@@ -28,6 +28,7 @@ import type {
   LayoutNode,
   LayoutZoneNode,
   MaterialItem,
+  OuterCarcassFrontFraming,
   PanelCncEdges,
   PanelEdgeOverride,
   PanelGrainOrientation,
@@ -37,6 +38,7 @@ import type {
   ZoneDrawersConfig,
   ZoneFrontConfig,
 } from '../types/cabinet';
+import { hasAnyFramingWall, normalizeOuterCarcassFrontFraming } from './carcass';
 import {
   type Box3D,
   type CalculatedPanel,
@@ -295,6 +297,107 @@ export function createDefaultFourSideOverlay(mode: DoorMountType = 'naložená')
     left: mode,
     right: mode,
   };
+}
+
+export function isSharedInteriorDividerPanelId(panelId: string | null): boolean {
+  if (!panelId) return false;
+  return /:pricka-\d+$/.test(panelId) || /:pevna-prepazka-\d+$/.test(panelId);
+}
+
+/**
+ * Computes default 4-side overlays for a zone: outer carcass boundaries follow `cabinet.frontFraming`,
+ * while shared interior dividers (`Příčka` / `Pevná přepážka`) default to `'polonaložená'`.
+ */
+export function createSmartZoneOverlaysForFraming(
+  zone: CalculatedZone,
+  framing?: Partial<OuterCarcassFrontFraming>,
+): FourSideOverlay {
+  const norm = normalizeOuterCarcassFrontFraming(framing);
+  return {
+    top: isSharedInteriorDividerPanelId(zone.topWallPanelId) ? 'polonaložená' : norm.top,
+    bottom: isSharedInteriorDividerPanelId(zone.bottomWallPanelId) ? 'polonaložená' : norm.bottom,
+    left: isSharedInteriorDividerPanelId(zone.leftWallPanelId) ? 'polonaložená' : norm.left,
+    right: isSharedInteriorDividerPanelId(zone.rightWallPanelId) ? 'polonaložená' : norm.right,
+  };
+}
+
+/**
+ * Synchronizes the outer-wall edges of all existing zone fronts with the cabinet's outer carcass
+ * `frontFraming`, while preserving existing overlay modes (e.g. `'polonaložená'`) on shared interior dividers.
+ */
+export function syncZoneOverlaysWithFraming(
+  root: LayoutNode,
+  zones: CalculatedZone[],
+  framing: Partial<OuterCarcassFrontFraming>,
+): LayoutNode {
+  const zoneById = new Map(zones.map((z) => [z.id, z]));
+  const norm = normalizeOuterCarcassFrontFraming(framing);
+
+  const visit = (node: LayoutNode): LayoutNode => {
+    if (node.kind === 'zone') {
+      if (!node.front) return node;
+      const calcZone = zoneById.get(node.id);
+      if (!calcZone) return node;
+      const current = node.front.overlays;
+      const nextOverlays: FourSideOverlay = {
+        top: isSharedInteriorDividerPanelId(calcZone.topWallPanelId) ? current.top : norm.top,
+        bottom: isSharedInteriorDividerPanelId(calcZone.bottomWallPanelId)
+          ? current.bottom
+          : norm.bottom,
+        left: isSharedInteriorDividerPanelId(calcZone.leftWallPanelId) ? current.left : norm.left,
+        right: isSharedInteriorDividerPanelId(calcZone.rightWallPanelId)
+          ? current.right
+          : norm.right,
+      };
+      if (
+        nextOverlays.top === current.top &&
+        nextOverlays.bottom === current.bottom &&
+        nextOverlays.left === current.left &&
+        nextOverlays.right === current.right
+      ) {
+        return node;
+      }
+      return {
+        ...node,
+        front: {
+          ...node.front,
+          overlays: nextOverlays,
+        },
+      };
+    }
+
+    let changed = false;
+    const nextChildren = node.children.map((child) => {
+      const updated = visit(child);
+      if (updated !== child) changed = true;
+      return updated;
+    });
+    return changed ? { ...node, children: nextChildren } : node;
+  };
+
+  return visit(root);
+}
+
+/**
+ * Computes available interior drawer box depth in mm for a zone, accounting for framed vs overlay Z plane
+ * without double-subtracting recess depth when `cabinet.frontFraming` has already recessed interior zones.
+ */
+export function computeAvailableDrawerDepthMm(params: {
+  cabinetDepthMm: number;
+  zoneMinZ: number;
+  frontThicknessMm: number;
+  overlays: FourSideOverlay;
+  frontFraming?: Partial<OuterCarcassFrontFraming>;
+}): number {
+  const { cabinetDepthMm, zoneMinZ, frontThicknessMm, overlays, frontFraming } = params;
+  const anyFramed = hasAnyFramingWall(frontFraming);
+  const isInset = overlays.left === 'vložená' && overlays.right === 'vložená';
+  const useFramedPlane = anyFramed || isInset;
+  const zOuterFace = useFramedPlane
+    ? roundMm(cabinetDepthMm)
+    : roundMm(cabinetDepthMm + DEFAULT_FRONT_BUFFER_Z_MM + frontThicknessMm);
+  const zBoxFront = roundMm(zOuterFace - frontThicknessMm - DEFAULT_FRONT_BUFFER_Z_MM);
+  return roundMm(zBoxFront - zoneMinZ);
 }
 
 export function createDefaultZoneDoorConfig(
@@ -1053,14 +1156,14 @@ function distributeDrawerFrontHeights(
 }
 
 function computeDrawerRailHoleZs(params: {
-  cabinetDepthMm: number;
+  zBoxFront: number;
   zoneMinZ: number;
   railFrontSetbackMm: number;
   nominalLengthMm: number;
   pitchMm: number;
 }): number[] {
-  const { cabinetDepthMm, zoneMinZ, railFrontSetbackMm, nominalLengthMm, pitchMm } = params;
-  const zFront = roundMm(cabinetDepthMm - railFrontSetbackMm);
+  const { zBoxFront, zoneMinZ, railFrontSetbackMm, nominalLengthMm, pitchMm } = params;
+  const zFront = roundMm(zBoxFront - railFrontSetbackMm);
   const minSafeZ = roundMm(zoneMinZ + 20);
   const maxReachFromFront = roundMm(nominalLengthMm - 32);
 
@@ -1170,6 +1273,7 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
   const plateHoleDepthMm = profile.hingePlateHoleDepthMm || DEFAULT_HINGE_PLATE_HOLE_DEPTH_MM;
   const defaultHingeEdgeOffsetMm = profile.hingeEdgeOffsetMm || DEFAULT_HINGE_EDGE_OFFSET_MM;
   const sys32PitchMm = profile.system32PitchMm || 32;
+  const anyFramingWall = hasAnyFramingWall(cabinet.frontFraming);
 
   for (const { zone, node } of configuredZones) {
     const front = node.front;
@@ -1265,7 +1369,8 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
       for (const leaf of leafSpecs) {
         const leafWidth = roundMm(leaf.leafMaxX - leaf.leafMinX);
         const isInset = leaf.hingedOverlay === 'vložená';
-        const zOuterFace = isInset
+        const useFramedPlane = anyFramingWall || isInset;
+        const zOuterFace = useFramedPlane
           ? roundMm(cabinet.depthMm)
           : roundMm(cabinet.depthMm + DEFAULT_FRONT_BUFFER_Z_MM + tFront);
 
@@ -1342,10 +1447,8 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
             ? roundMm(leaf.leafMinX + cupEdgeDistMm)
             : roundMm(leaf.leafMaxX - cupEdgeDistMm);
         const doorInnerZ = doorPanel.bounds3D.minZ;
-        const plateSetbackMm = isInset
-          ? roundMm(basePlateSetbackMm + tFront + DEFAULT_FRONT_BUFFER_Z_MM)
-          : basePlateSetbackMm;
-        const plateWorldZ = roundMm(cabinet.depthMm - plateSetbackMm);
+        const zBoxFront = roundMm(doorInnerZ - DEFAULT_FRONT_BUFFER_Z_MM);
+        const plateWorldZ = roundMm(zBoxFront - basePlateSetbackMm);
 
         hingeYs.forEach((hingeY, hIdx) => {
           const cupOpId = `${doorPanel.id}:hinge-cup-${hIdx + 1}`;
@@ -1475,12 +1578,12 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
     if (drawerCount === 0) continue;
 
     const isInset = front.overlays.left === 'vložená' && front.overlays.right === 'vložená';
-    const zOuterFace = isInset
+    const useFramedPlane = anyFramingWall || isInset;
+    const zOuterFace = useFramedPlane
       ? roundMm(cabinet.depthMm)
       : roundMm(cabinet.depthMm + DEFAULT_FRONT_BUFFER_Z_MM + tFront);
-    const availableDepthMm = isInset
-      ? roundMm(zone.clearDepthMm - tFront - DEFAULT_FRONT_BUFFER_Z_MM)
-      : zone.clearDepthMm;
+    const zBoxFront = roundMm(zOuterFace - tFront - DEFAULT_FRONT_BUFFER_Z_MM);
+    const availableDepthMm = roundMm(zBoxFront - zone.bounds3D.minZ);
 
     const totalVerticalGaps = (drawerCount - 1) * gapMm;
     const availFrontsHeight = roundMm(totalFrontHeight - totalVerticalGaps);
@@ -1503,21 +1606,43 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
 
     const LW = zone.clearWidthMm;
     const xZoneCenter = roundMm((zone.bounds3D.minX + zone.bounds3D.maxX) / 2);
-    const zBoxFront = isInset
-      ? roundMm(cabinet.depthMm - tFront - DEFAULT_FRONT_BUFFER_Z_MM)
-      : roundMm(cabinet.depthMm);
-    const railFrontSetbackMm = isInset
-      ? roundMm(basePlateSetbackMm + tFront + DEFAULT_FRONT_BUFFER_Z_MM)
-      : basePlateSetbackMm;
+
+    // Distribute internal drawer slots across zone.clearHeightMm independently of top/bottom front overlays
+    const slotWeights =
+      sizingMode === 'ratio'
+        ? front.items.map((item) =>
+            typeof item.heightValue === 'number' &&
+            Number.isFinite(item.heightValue) &&
+            item.heightValue > 0
+              ? item.heightValue
+              : 1,
+          )
+        : frontHeights.map((h) => Math.max(1, h));
+    const totalSlotWeight = slotWeights.reduce((acc, w) => acc + w, 0);
+    const slotHeights: number[] = [];
+    let slotConsumed = 0;
+    for (let i = 0; i < drawerCount - 1; i += 1) {
+      const sh = roundMm(zone.clearHeightMm * (slotWeights[i] / totalSlotWeight));
+      slotHeights.push(sh);
+      slotConsumed = roundMm(slotConsumed + sh);
+    }
+    slotHeights.push(roundMm(zone.clearHeightMm - slotConsumed));
 
     let cursorY = outerMinY;
+    let slotCursorY = zone.bounds3D.minY;
 
     front.items.forEach((drawerItem, dIdx) => {
       globalDrawerCounter += 1;
       const frontH = frontHeights[dIdx];
-      const frontMinY = cursorY;
       const frontMaxY = roundMm(cursorY + frontH);
       cursorY = roundMm(frontMaxY + gapMm);
+
+      const slotMinY = slotCursorY;
+      const slotMaxY =
+        dIdx === drawerCount - 1
+          ? zone.bounds3D.maxY
+          : roundMm(slotCursorY + slotHeights[dIdx]);
+      slotCursorY = slotMaxY;
 
       const drawerSuffix = totalDrawerItems > 1 ? ` ${globalDrawerCounter}` : '';
 
@@ -1561,12 +1686,6 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
       });
 
       // 2. Internal slot clearance check vs drawer side height H
-      const slotMinY =
-        dIdx === 0 ? zone.bounds3D.minY : Math.max(zone.bounds3D.minY, roundMm(frontMinY - gapMm / 2));
-      const slotMaxY =
-        dIdx === drawerCount - 1
-          ? zone.bounds3D.maxY
-          : Math.min(zone.bounds3D.maxY, roundMm(frontMaxY + gapMm / 2));
       const slotClearH = roundMm(slotMaxY - slotMinY);
       const requiredClearH = roundMm(drawerItem.sideHeightMm + DRAWER_TOP_BOTTOM_CLEARANCE_MM);
 
@@ -1623,7 +1742,7 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
         backWidthMm = roundMm(LW - 89);
         const sbHeights = profile.strongBoxBackHeightsMm ?? DEFAULT_STRONGBOX_BACK_HEIGHTS_MM;
         backHeightMm =
-          sbHeights[sideH as StrongBoxSideHeightMm] ?? roundMm(sideH - 18);
+          sbHeights[sideH as StrongBoxSideHeightMm] ?? roundMm(sideH - 16);
       } else {
         bottomLengthMm = roundMm(NL - 2);
         bottomWidthMm = roundMm(LW - 31);
@@ -1698,9 +1817,9 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
         Math.min(Math.max(slotMinY + 37, slotMinY + 18), Math.max(slotMinY + 18, slotMaxY - 18)),
       );
       const railZs = computeDrawerRailHoleZs({
-        cabinetDepthMm: cabinet.depthMm,
+        zBoxFront,
         zoneMinZ: zone.bounds3D.minZ,
-        railFrontSetbackMm,
+        railFrontSetbackMm: basePlateSetbackMm,
         nominalLengthMm: NL,
         pitchMm: sys32PitchMm,
       });

@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "parse-catalog": "node scripts/parse-catalog.mjs"
+    "parse-catalog": "node scripts/parse-catalog.mjs",
+    "fetch-textures": "node scripts/fetch-textures.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

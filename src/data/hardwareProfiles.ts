@@ -23,9 +23,9 @@ export const DEFAULT_DRAWER_MATERIAL_ID = 32; // DTDL 16 Egger W960 SM Bílá
 export const DEFAULT_DRAWER_SYSTEM: DrawerSystemKind = 'strongbox';
 
 export const DEFAULT_STRONGBOX_BACK_HEIGHTS_MM: Record<StrongBoxSideHeightMm, number> = {
-  86: 68,
-  140: 122,
-  204: 186,
+  86: 70,
+  140: 124,
+  204: 188,
 };
 
 export const DEFAULT_HARDWARE_CODES = {

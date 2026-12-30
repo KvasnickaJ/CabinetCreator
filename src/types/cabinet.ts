@@ -94,7 +94,11 @@ export type CarcassJointId =
   | 'trnoz-predni-levy'
   | 'trnoz-predni-pravy'
   | 'trnoz-zadni-levy'
-  | 'trnoz-zadni-pravy';
+  | 'trnoz-zadni-pravy'
+  | 'sokl-predni-levy'
+  | 'sokl-predni-pravy'
+  | 'sokl-zadni-levy'
+  | 'sokl-zadni-pravy';
 
 export type CabinetPartRole =
   | 'bok-levy'
@@ -298,6 +302,15 @@ export type LayoutNode =
 
 export type DoorMountType = 'naložená' | 'polonaložená' | 'vložená';
 
+export type OuterCarcassFrontMode = 'naložená' | 'vložená';
+
+export interface OuterCarcassFrontFraming {
+  top: OuterCarcassFrontMode;
+  bottom: OuterCarcassFrontMode;
+  left: OuterCarcassFrontMode;
+  right: OuterCarcassFrontMode;
+}
+
 export type DoorOpeningSide = 'levá' | 'pravá' | 'dvoukřídlá';
 
 export interface FourSideOverlay {
@@ -468,6 +481,8 @@ export interface CabinetConfig {
   drawerMaterialId?: number;
   baseMode: BaseMode;
   bottomMode?: BottomMode;
+  /** Independent per-side outer carcass framing ('naložená' recessed vs 'vložená' full-depth). */
+  frontFraming?: OuterCarcassFrontFraming;
   plinth: PlinthConfig;
   topMode: TopMode;
   trnozWidthMm: number;

@@ -54,6 +54,7 @@ export default function App() {
     'carcass' | 'front' | 'back' | 'drawer' | null
   >(null);
   const [hideFronts, setHideFronts] = useState(false);
+  const [showTextures, setShowTextures] = useState(true);
   const [isHardwareModalOpen, setIsHardwareModalOpen] = useState(false);
   const [importStatus, setImportStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null,
@@ -617,18 +618,50 @@ export default function App() {
                 )}
 
                 {canvasMode !== 'cnc' && (
-                  <button
-                    type="button"
-                    aria-pressed={hideFronts}
-                    onClick={() => setHideFronts((prev) => !prev)}
-                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                      hideFronts
-                        ? 'border-amber-400 bg-amber-100 text-amber-950'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    Skrýt dvířka a čela
-                  </button>
+                  <>
+                    <div
+                      className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5"
+                      role="group"
+                      aria-label="Režim zobrazení materiálů"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={showTextures}
+                        onClick={() => setShowTextures(true)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                          showTextures
+                            ? 'bg-emerald-700 text-white'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        Reálné textury
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={!showTextures}
+                        onClick={() => setShowTextures(false)}
+                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                          !showTextures
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        Technický pohled
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      aria-pressed={hideFronts}
+                      onClick={() => setHideFronts((prev) => !prev)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                        hideFronts
+                          ? 'border-amber-400 bg-amber-100 text-amber-950'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Skrýt dvířka a čela
+                    </button>
+                  </>
                 )}
               </div>
 
@@ -654,6 +687,7 @@ export default function App() {
                 {canvasMode === 'overview' ? (
                   <CabinetPreview2D
                     calculation={activeCabinetCalc}
+                    materialsCatalog={materials}
                     selectedPanelId={effectiveSelectedPanelId}
                     onSelectPanel={(panelId) => setSelectedPanelId(panelId)}
                     selectedZoneId={effectiveSelectedZoneId}
@@ -663,15 +697,20 @@ export default function App() {
                       setInspectorTab((prev) => (prev === 'fronts' ? 'fronts' : 'interior'));
                     }}
                     hideFronts={hideFronts}
+                    showTextures={showTextures}
+                    onToggleShowTextures={() => setShowTextures((prev) => !prev)}
                     viewMode={overviewMode}
                     onViewModeChange={setOverviewMode}
                   />
                 ) : canvasMode === 'set' ? (
                   <SetAssemblyPreview
                     cabinets={calculation.cabinets}
+                    materialsCatalog={materials}
                     placements={cabinetPlacements}
                     selectedCabinetId={activeCabinet.id}
                     hideFronts={hideFronts}
+                    showTextures={showTextures}
+                    onToggleShowTextures={() => setShowTextures((prev) => !prev)}
                     onSelectCabinet={(cabId) => {
                       setWorkspace((prev) => ({ ...prev, selectedCabinetId: cabId }));
                       setSelectedPanelId('');

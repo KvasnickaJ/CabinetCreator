@@ -17,6 +17,8 @@ import type { CarcassGeometrySummary } from './carcass';
 import {
   addVec,
   type CalculatedPanel,
+  faceCoordsToHorni,
+  getGrooveLocalBounds3D,
   projectWorldEdgeHole,
   projectWorldFaceHole,
   roundMm,
@@ -472,12 +474,13 @@ interface CarcassCornerSeamSpec {
   jointId: CarcassJointId;
   edgePanel: CalculatedPanel;
   facePanel: CalculatedPanel;
-  /** Given z along cabinet depth, returns the 3D point on the mating plane at edgePanel mid-thickness */
+  /** Given z (or y for vertical plinth seams), returns the 3D point on the mating plane at edgePanel mid-thickness */
   seamPointAtZ: (z: number) => Vec3;
   /** Unit 3D vector pointing from the mating plane into edgePanel */
   inwardIntoEdgePanel: Vec3;
   zMin: number;
   zMax: number;
+  isVerticalPlinth?: boolean;
 }
 
 /**
@@ -505,6 +508,8 @@ export function buildCarcassJoinery(params: {
   const puda = byKey.get('puda');
   const trnozPredni = byKey.get('trnoz-predni');
   const trnozZadni = byKey.get('trnoz-zadni');
+  const soklPredni = byKey.get('sokl-predni');
+  const soklZadni = byKey.get('sokl-zadni');
 
   if (!bokLevy || !bokPravy || !dno) {
     return {
@@ -536,9 +541,11 @@ export function buildCarcassJoinery(params: {
 
   const seams: CarcassCornerSeamSpec[] = [];
 
-  // Bottom joints: dno-levy & dno-pravy
-  const zBottomMin = Math.max(dno.bounds3D.minZ, bokLevy.bounds3D.minZ);
-  const zBottomMax = Math.min(dno.bounds3D.maxZ, bokLevy.bounds3D.maxZ);
+  // Bottom joints: dno-levy & dno-pravy (each over its own actual overlapping Z interval)
+  const zBottomLeftMin = Math.max(dno.bounds3D.minZ, bokLevy.bounds3D.minZ);
+  const zBottomLeftMax = Math.min(dno.bounds3D.maxZ, bokLevy.bounds3D.maxZ);
+  const zBottomRightMin = Math.max(dno.bounds3D.minZ, bokPravy.bounds3D.minZ);
+  const zBottomRightMax = Math.min(dno.bounds3D.maxZ, bokPravy.bounds3D.maxZ);
 
   if (geometry.bottomMode === 'vložené') {
     // Dno butts horizontally into Bok levý (x = tC) and Bok pravý (x = W - tC)
@@ -550,8 +557,8 @@ export function buildCarcassJoinery(params: {
         facePanel: bokLevy,
         seamPointAtZ: (z) => vec3(tC, yMidDno, z),
         inwardIntoEdgePanel: vec3(1, 0, 0),
-        zMin: zBottomMin,
-        zMax: zBottomMax,
+        zMin: zBottomLeftMin,
+        zMax: zBottomLeftMax,
       },
       {
         jointId: 'dno-pravy',
@@ -559,8 +566,8 @@ export function buildCarcassJoinery(params: {
         facePanel: bokPravy,
         seamPointAtZ: (z) => vec3(W - tC, yMidDno, z),
         inwardIntoEdgePanel: vec3(-1, 0, 0),
-        zMin: zBottomMin,
-        zMax: zBottomMax,
+        zMin: zBottomRightMin,
+        zMax: zBottomRightMax,
       },
     );
   } else {
@@ -573,8 +580,8 @@ export function buildCarcassJoinery(params: {
         facePanel: dno,
         seamPointAtZ: (z) => vec3(tC / 2, ySeam, z),
         inwardIntoEdgePanel: vec3(0, 1, 0),
-        zMin: zBottomMin,
-        zMax: zBottomMax,
+        zMin: zBottomLeftMin,
+        zMax: zBottomLeftMax,
       },
       {
         jointId: 'dno-pravy',
@@ -582,16 +589,18 @@ export function buildCarcassJoinery(params: {
         facePanel: dno,
         seamPointAtZ: (z) => vec3(W - tC / 2, ySeam, z),
         inwardIntoEdgePanel: vec3(0, 1, 0),
-        zMin: zBottomMin,
-        zMax: zBottomMax,
+        zMin: zBottomRightMin,
+        zMax: zBottomRightMax,
       },
     );
   }
 
-  // Top joints: puda or trnože
+  // Top joints: puda or trnože (each over its own actual overlapping Z interval)
   if (puda) {
-    const zTopMin = Math.max(puda.bounds3D.minZ, bokLevy.bounds3D.minZ);
-    const zTopMax = Math.min(puda.bounds3D.maxZ, bokLevy.bounds3D.maxZ);
+    const zTopLeftMin = Math.max(puda.bounds3D.minZ, bokLevy.bounds3D.minZ);
+    const zTopLeftMax = Math.min(puda.bounds3D.maxZ, bokLevy.bounds3D.maxZ);
+    const zTopRightMin = Math.max(puda.bounds3D.minZ, bokPravy.bounds3D.minZ);
+    const zTopRightMax = Math.min(puda.bounds3D.maxZ, bokPravy.bounds3D.maxZ);
 
     if (cabinet.topMode === 'vložená') {
       const yMidPuda = H - puda.thicknessMm / 2;
@@ -602,8 +611,8 @@ export function buildCarcassJoinery(params: {
           facePanel: bokLevy,
           seamPointAtZ: (z) => vec3(tC, yMidPuda, z),
           inwardIntoEdgePanel: vec3(1, 0, 0),
-          zMin: zTopMin,
-          zMax: zTopMax,
+          zMin: zTopLeftMin,
+          zMax: zTopLeftMax,
         },
         {
           jointId: 'puda-pravy',
@@ -611,8 +620,8 @@ export function buildCarcassJoinery(params: {
           facePanel: bokPravy,
           seamPointAtZ: (z) => vec3(W - tC, yMidPuda, z),
           inwardIntoEdgePanel: vec3(-1, 0, 0),
-          zMin: zTopMin,
-          zMax: zTopMax,
+          zMin: zTopRightMin,
+          zMax: zTopRightMax,
         },
       );
     } else if (cabinet.topMode === 'naložená') {
@@ -624,8 +633,8 @@ export function buildCarcassJoinery(params: {
           facePanel: puda,
           seamPointAtZ: (z) => vec3(tC / 2, ySeam, z),
           inwardIntoEdgePanel: vec3(0, -1, 0),
-          zMin: zTopMin,
-          zMax: zTopMax,
+          zMin: zTopLeftMin,
+          zMax: zTopLeftMax,
         },
         {
           jointId: 'puda-pravy',
@@ -633,8 +642,8 @@ export function buildCarcassJoinery(params: {
           facePanel: puda,
           seamPointAtZ: (z) => vec3(W - tC / 2, ySeam, z),
           inwardIntoEdgePanel: vec3(0, -1, 0),
-          zMin: zTopMin,
-          zMax: zTopMax,
+          zMin: zTopRightMin,
+          zMax: zTopRightMax,
         },
       );
     }
@@ -648,8 +657,8 @@ export function buildCarcassJoinery(params: {
           facePanel: bokLevy,
           seamPointAtZ: (z) => vec3(tC, yMid, z),
           inwardIntoEdgePanel: vec3(1, 0, 0),
-          zMin: trnozPredni.bounds3D.minZ,
-          zMax: trnozPredni.bounds3D.maxZ,
+          zMin: Math.max(trnozPredni.bounds3D.minZ, bokLevy.bounds3D.minZ),
+          zMax: Math.min(trnozPredni.bounds3D.maxZ, bokLevy.bounds3D.maxZ),
         },
         {
           jointId: 'trnoz-predni-pravy',
@@ -657,8 +666,8 @@ export function buildCarcassJoinery(params: {
           facePanel: bokPravy,
           seamPointAtZ: (z) => vec3(W - tC, yMid, z),
           inwardIntoEdgePanel: vec3(-1, 0, 0),
-          zMin: trnozPredni.bounds3D.minZ,
-          zMax: trnozPredni.bounds3D.maxZ,
+          zMin: Math.max(trnozPredni.bounds3D.minZ, bokPravy.bounds3D.minZ),
+          zMax: Math.min(trnozPredni.bounds3D.maxZ, bokPravy.bounds3D.maxZ),
         },
       );
     }
@@ -678,8 +687,8 @@ export function buildCarcassJoinery(params: {
           facePanel: bokLevy,
           seamPointAtZ: (z) => vec3(tC, yMid, z),
           inwardIntoEdgePanel: vec3(1, 0, 0),
-          zMin: zSafeRearStart,
-          zMax: trnozZadni.bounds3D.maxZ,
+          zMin: Math.max(zSafeRearStart, bokLevy.bounds3D.minZ),
+          zMax: Math.min(trnozZadni.bounds3D.maxZ, bokLevy.bounds3D.maxZ),
         },
         {
           jointId: 'trnoz-zadni-pravy',
@@ -687,8 +696,8 @@ export function buildCarcassJoinery(params: {
           facePanel: bokPravy,
           seamPointAtZ: (z) => vec3(W - tC, yMid, z),
           inwardIntoEdgePanel: vec3(-1, 0, 0),
-          zMin: zSafeRearStart,
-          zMax: trnozZadni.bounds3D.maxZ,
+          zMin: Math.max(zSafeRearStart, bokPravy.bounds3D.minZ),
+          zMax: Math.min(trnozZadni.bounds3D.maxZ, bokPravy.bounds3D.maxZ),
         },
       );
     }
@@ -698,16 +707,74 @@ export function buildCarcassJoinery(params: {
   const matingPairs: MatingHolePair3D[] = [];
   let hardwareCounts = createEmptyJoineryHardwareCounts();
 
+  // Plinth joints when baseMode !== 'nozky' (Boky na zem: Sokl přední & Sokl zadní join to Bok levý & Bok pravý)
+  if (cabinet.baseMode !== 'nozky' && hPlinth > 0) {
+    const plinthRails: Array<{
+      panel: CalculatedPanel | undefined;
+      leftJointId: CarcassJointId;
+      rightJointId: CarcassJointId;
+    }> = [
+      { panel: soklPredni, leftJointId: 'sokl-predni-levy', rightJointId: 'sokl-predni-pravy' },
+      { panel: soklZadni, leftJointId: 'sokl-zadni-levy', rightJointId: 'sokl-zadni-pravy' },
+    ];
+
+    for (const rail of plinthRails) {
+      const p = rail.panel;
+      if (!p) continue;
+      const zMid = roundMm((p.bounds3D.minZ + p.bounds3D.maxZ) / 2);
+
+      if (
+        Math.abs(p.bounds3D.minX - bokLevy.bounds3D.maxX) < 1 &&
+        p.bounds3D.minZ >= bokLevy.bounds3D.minZ - 0.5 &&
+        p.bounds3D.maxZ <= bokLevy.bounds3D.maxZ + 0.5
+      ) {
+        seams.push({
+          jointId: rail.leftJointId,
+          edgePanel: p,
+          facePanel: bokLevy,
+          seamPointAtZ: (y) => vec3(tC, y, zMid),
+          inwardIntoEdgePanel: vec3(1, 0, 0),
+          zMin: Math.max(p.bounds3D.minY, bokLevy.bounds3D.minY),
+          zMax: Math.min(p.bounds3D.maxY, bokLevy.bounds3D.maxY),
+          isVerticalPlinth: true,
+        });
+      }
+
+      if (
+        Math.abs(p.bounds3D.maxX - bokPravy.bounds3D.minX) < 1 &&
+        p.bounds3D.minZ >= bokPravy.bounds3D.minZ - 0.5 &&
+        p.bounds3D.maxZ <= bokPravy.bounds3D.maxZ + 0.5
+      ) {
+        seams.push({
+          jointId: rail.rightJointId,
+          edgePanel: p,
+          facePanel: bokPravy,
+          seamPointAtZ: (y) => vec3(W - tC, y, zMid),
+          inwardIntoEdgePanel: vec3(-1, 0, 0),
+          zMin: Math.max(p.bounds3D.minY, bokPravy.bounds3D.minY),
+          zMax: Math.min(p.bounds3D.maxY, bokPravy.bounds3D.maxY),
+          isVerticalPlinth: true,
+        });
+      }
+    }
+  }
+
   for (const seam of seams) {
+    const seamSpan = seam.zMax - seam.zMin;
+    if (seamSpan < 16) {
+      continue;
+    }
     const mode = resolveJointMode(cabinet, seam.jointId);
+    const effectiveFastenerKind =
+      seam.isVerticalPlinth && seamSpan < 36 ? 'none' : mode.fastenerKind;
     const stations = computeSeamStationsZ({
       zMin: seam.zMin,
       zMax: seam.zMax,
-      cabinetDepthMm: cabinet.depthMm,
+      cabinetDepthMm: seam.isVerticalPlinth ? roundMm(seamSpan) : cabinet.depthMm,
       edgeOffsetMm,
       spacingMm,
       middleJointThresholdMm,
-      hasFastener: mode.fastenerKind !== 'none',
+      hasFastener: effectiveFastenerKind !== 'none',
     });
 
     const seamResult = projectSeamJoinery({
@@ -718,11 +785,191 @@ export function buildCarcassJoinery(params: {
       seamPointAtZ: seam.seamPointAtZ,
       inwardIntoEdgePanel: seam.inwardIntoEdgePanel,
       stations,
-      fastenerKind: mode.fastenerKind,
+      fastenerKind: effectiveFastenerKind,
       dowelMode: cabinet.joinery.dowelMode,
       dowelEdgeDepthMm,
       profile,
       camHousingFace: chooseCamHousingFace(cabinet, seam.edgePanel, geometry),
+    });
+
+    operations.push(...seamResult.operations);
+    matingPairs.push(...seamResult.matingPairs);
+    hardwareCounts = mergeJoineryHardwareCounts(hardwareCounts, seamResult.hardwareCounts);
+  }
+
+  return {
+    operations,
+    matingPairs,
+    hardwareCounts,
+  };
+}
+
+function isTopDowelSafeOnDno(
+  dno: CalculatedPanel,
+  worldX: number,
+  worldY: number,
+  worldZ: number,
+  dowelDiameterMm: number,
+  faceDepthMm: number,
+): boolean {
+  const local = worldToLocal(dno.frame3D, vec3(worldX, worldY, worldZ));
+  const xHorni = roundMm(local.xHorni);
+  const yHorni = roundMm(local.yHorni);
+  const r = dowelDiameterMm / 2;
+
+  if (
+    xHorni - r < 45 ||
+    xHorni + r > dno.lengthMm - 45 ||
+    yHorni - r < 2 ||
+    yHorni + r > dno.widthMm - 2
+  ) {
+    return false;
+  }
+
+  const face = resolveMatingFaceOnPanel(dno, vec3(worldX, worldY, worldZ));
+  const zMin = face === 'Horní' ? Math.max(0, dno.thicknessMm - faceDepthMm) : 0;
+  const zMax = face === 'Horní' ? dno.thicknessMm : Math.min(dno.thicknessMm, faceDepthMm);
+
+  for (const op of dno.cncOperations) {
+    if (op.Typ === 'Průchozí' || op.Typ === 'Neprůchozí') {
+      const otherR = (op.Ø ?? 0) / 2;
+      const otherHorni = faceCoordsToHorni(op.Plocha, op.X, op.Y, dno.widthMm);
+      if (Math.hypot(xHorni - otherHorni.xHorni, yHorni - otherHorni.yHorni) >= r + otherR + 2) {
+        continue;
+      }
+      const otherThrough = op.Typ === 'Průchozí';
+      const otherDepth = otherThrough ? dno.thicknessMm : (op['d / hl'] ?? 0);
+      if (face === op.Plocha || otherThrough || faceDepthMm + otherDepth > dno.thicknessMm - 0.5) {
+        return false;
+      }
+    } else if (op.Typ === 'Řezání drážky') {
+      const g = getGrooveLocalBounds3D(dno, op);
+      if (Math.min(zMax, g.maxZ) - Math.max(zMin, g.minZ) <= 1e-4) continue;
+      const cx = Math.max(g.minX, Math.min(xHorni, g.maxX));
+      const cy = Math.max(g.minY, Math.min(yHorni, g.maxY));
+      if (Math.hypot(xHorni - cx, yHorni - cy) < r + 2) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Adds anti-kick / anti-bow top-edge `Kolík 8x35` dowels connecting wide `Sokl přední` and
+ * `Sokl zadní` panels (`width > middleJointThresholdMm`) up into the underside of `Dno`
+ * when `baseMode !== 'nozky'`. Runs after interior layout so candidate X positions automatically
+ * avoid vertical dividers (`Příčka`) and back grooves on `Dno`.
+ */
+export function buildPlinthTopDowels(params: {
+  cabinet: CabinetConfig;
+  panels: CalculatedPanel[];
+  geometry: CarcassGeometrySummary;
+  profile: HardwareProfile;
+}): JoineryBuildResult {
+  const { cabinet, panels, geometry, profile } = params;
+  if (cabinet.baseMode === 'nozky' || geometry.plinthHeightMm < 32) {
+    return {
+      operations: [],
+      matingPairs: [],
+      hardwareCounts: createEmptyJoineryHardwareCounts(),
+    };
+  }
+
+  const byKey = new Map<string, CalculatedPanel>();
+  for (const p of panels) {
+    if (p.cabinetId !== cabinet.id) continue;
+    byKey.set(p.id.slice(cabinet.id.length + 1), p);
+  }
+
+  const dno = byKey.get('dno');
+  if (!dno) {
+    return {
+      operations: [],
+      matingPairs: [],
+      hardwareCounts: createEmptyJoineryHardwareCounts(),
+    };
+  }
+
+  const thresholdMm =
+    cabinet.joinery.middleJointThresholdMm ?? DEFAULT_MIDDLE_JOINT_THRESHOLD_MM;
+  const rawDowelDepth =
+    cabinet.joinery.dowelEdgeDepthMm > 0
+      ? cabinet.joinery.dowelEdgeDepthMm
+      : (profile.defaultDowelEdgeDepthMm || DEFAULT_DOWEL_EDGE_DEPTH_MM);
+  const dowelDia = profile.dowelDiameterMm;
+
+  const operations: CncOperation[] = [];
+  const matingPairs: MatingHolePair3D[] = [];
+  let hardwareCounts = createEmptyJoineryHardwareCounts();
+
+  const plinthRails: Array<{ key: 'sokl-predni' | 'sokl-zadni'; jointId: string }> = [
+    { key: 'sokl-predni', jointId: 'sokl-predni-dno' },
+    { key: 'sokl-zadni', jointId: 'sokl-zadni-dno' },
+  ];
+
+  for (const rail of plinthRails) {
+    const sokl = byKey.get(rail.key);
+    if (!sokl) continue;
+    const spanX = roundMm(sokl.bounds3D.maxX - sokl.bounds3D.minX);
+    if (spanX <= thresholdMm) continue;
+    if (Math.abs(sokl.bounds3D.maxY - dno.bounds3D.minY) > 0.5) continue;
+
+    const zMid = roundMm((sokl.bounds3D.minZ + sokl.bounds3D.maxZ) / 2);
+    if (zMid < dno.bounds3D.minZ + 6 || zMid > dno.bounds3D.maxZ - 6) continue;
+
+    const effectiveEdgeDepth = Math.min(rawDowelDepth, roundMm(sokl.widthMm - 4));
+    if (effectiveEdgeDepth < 16) continue;
+
+    const count = Math.max(1, Math.floor((spanX - 100) / 350));
+    const minSafeX = roundMm(sokl.bounds3D.minX + 50);
+    const maxSafeX = roundMm(sokl.bounds3D.maxX - 50);
+    if (minSafeX > maxSafeX) continue;
+
+    const validXs: number[] = [];
+    for (let i = 1; i <= count; i += 1) {
+      const targetX = roundMm(sokl.bounds3D.minX + (spanX * i) / (count + 1));
+      let chosenX: number | null = null;
+      for (const shift of [0, 32, -32, 48, -48, 64, -64]) {
+        const candX = roundMm(targetX + shift);
+        if (candX < minSafeX || candX > maxSafeX) continue;
+        if (
+          validXs.some((prevX) => Math.abs(prevX - candX) < 32) ||
+          !isTopDowelSafeOnDno(
+            dno,
+            candX,
+            dno.bounds3D.minY,
+            zMid,
+            dowelDia,
+            DEFAULT_FACE_DOWEL_DEPTH_MM,
+          )
+        ) {
+          continue;
+        }
+        chosenX = candX;
+        break;
+      }
+      if (chosenX !== null) {
+        validXs.push(chosenX);
+      }
+    }
+
+    if (validXs.length === 0) continue;
+
+    const seamResult = projectSeamJoinery({
+      cabinetId: cabinet.id,
+      jointId: rail.jointId,
+      edgePanel: sokl,
+      facePanel: dno,
+      seamPointAtZ: (x) => vec3(x, sokl.bounds3D.maxY, zMid),
+      inwardIntoEdgePanel: vec3(0, -1, 0),
+      stations: validXs.map((x) => ({ fastenerZ: null, dowelZ: x })),
+      fastenerKind: 'none',
+      dowelMode: cabinet.joinery.dowelMode,
+      dowelEdgeDepthMm: effectiveEdgeDepth,
+      profile,
+      camHousingFace: 'Horní',
     });
 
     operations.push(...seamResult.operations);

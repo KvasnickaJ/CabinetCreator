@@ -1068,4 +1068,276 @@ describe('Cabinet Configurator App UI', () => {
     expect(reimported.project.cabinets[0].frontMaterialId).toBe(195);
     expect(reimported.project.cabinets[0].interior).toEqual(tree);
   });
+
+  it('supports outer carcass per-side framing presets, recessed cut-list depths, 1-click ZoneFrontsEditor sync, and JSON round-trip', () => {
+    render(<App />);
+
+    const inspectorTabs = screen.getByRole('tablist', { name: 'Sekce parametrů skříňky' });
+
+    // Split horizontally (bottom doors + top drawers) so both outer walls and shared divider are tested
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: /Vnitřní členění/i }));
+    const interiorSection = screen.getByLabelText('Vnitřní členění skříňky');
+    fireEvent.click(
+      within(interiorSection).getByRole('button', { name: 'Přidat pevnou přepážku' }),
+    );
+
+    // Attach doors to Z1 (bottom) and drawers to Z2 (top)
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: /Dvířka a zásuvky/i }));
+    const frontsSection = screen.getByLabelText('Dvířka a zásuvky po zónách');
+    fireEvent.click(within(frontsSection).getByRole('button', { name: /Z1 ·/ }));
+    fireEvent.click(within(frontsSection).getByRole('button', { name: 'Dvířka' }));
+    fireEvent.click(within(frontsSection).getByRole('button', { name: /Z2 ·/ }));
+    fireEvent.click(within(frontsSection).getByRole('button', { name: 'Zásuvky' }));
+
+    // Switch back to Skříňka tab and apply preset "Boky vložené · Půda/Dno naložené"
+    fireEvent.click(within(inspectorTabs).getByRole('tab', { name: 'Skříňka' }));
+    const framingRegion = screen.getByRole('region', {
+      name: 'Uložení čel v korpusu (vložené / naložené)',
+    });
+    const presetBtn = within(framingRegion).getByRole('button', {
+      name: 'Boky vložené · Půda/Dno naložené',
+    });
+    fireEvent.click(presetBtn);
+    expect(presetBtn).toHaveAttribute('aria-pressed', 'true');
+    expect((within(framingRegion).getByLabelText('Bok levý') as HTMLSelectElement).value).toBe(
+      'vložená',
+    );
+    expect((within(framingRegion).getByLabelText('Bok pravý') as HTMLSelectElement).value).toBe(
+      'vložená',
+    );
+    expect((within(framingRegion).getByLabelText('Půda') as HTMLSelectElement).value).toBe(
+      'naložená',
+    );
+    expect((within(framingRegion).getByLabelText('Dno') as HTMLSelectElement).value).toBe(
+      'naložená',
+    );
+
+    // Zero 3D collision validation errors
+    expect(screen.queryAllByText('PANEL_3D_COLLISION')).toHaveLength(0);
+
+    // Order Entry tab must show recessed 540 mm depth for Půda & Dno while Bok levý stays 560 mm
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    const pudaRow = screen.getByText('Půda').closest('tr');
+    const dnoRow = screen.getByText('Dno').closest('tr');
+    const bokLevyRow = screen.getByText('Bok levý').closest('tr');
+    expect(pudaRow).not.toBeNull();
+    expect(dnoRow).not.toBeNull();
+    expect(bokLevyRow).not.toBeNull();
+    expect(pudaRow!.textContent).toContain('540');
+    expect(dnoRow!.textContent).toContain('540');
+    expect(bokLevyRow!.textContent).toContain('560');
+
+    // Return to Configurator -> Fronts tab: verify synced overlays and test 1-click framing sync
+    fireEvent.click(screen.getByRole('tab', { name: 'Konfigurátor a 2D / CNC náhled' }));
+    fireEvent.click(
+      within(screen.getByRole('tablist', { name: 'Sekce parametrů skříňky' })).getByRole('tab', {
+        name: /Dvířka a zásuvky/i,
+      }),
+    );
+    const frontsAfterSync = screen.getByLabelText('Dvířka a zásuvky po zónách');
+    fireEvent.click(within(frontsAfterSync).getByRole('button', { name: /Z2 ·/ }));
+    expect(
+      (within(frontsAfterSync).getByLabelText('Levá hrana') as HTMLSelectElement).value,
+    ).toBe('vložená');
+    expect(
+      (within(frontsAfterSync).getByLabelText('Dolní hrana') as HTMLSelectElement).value,
+    ).toBe('polonaložená');
+
+    // Manually set Horní hrana to vložená (mismatching frontFraming.top = naložená)
+    fireEvent.change(within(frontsAfterSync).getByLabelText('Horní hrana'), {
+      target: { value: 'vložená' },
+    });
+    const syncBtn = within(frontsAfterSync).getByRole('button', {
+      name: 'Přizpůsobit korpus tomuto uložení',
+    });
+    expect(syncBtn).toBeInTheDocument();
+    fireEvent.click(syncBtn);
+    expect(
+      within(frontsAfterSync).queryByRole('button', {
+        name: 'Přizpůsobit korpus tomuto uložení',
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryAllByText('PANEL_3D_COLLISION')).toHaveLength(0);
+
+    // Verify Půda in Skříňka tab updated to vložená
+    fireEvent.click(
+      within(screen.getByRole('tablist', { name: 'Sekce parametrů skříňky' })).getByRole('tab', {
+        name: 'Skříňka',
+      }),
+    );
+    const framingRegionAfter = screen.getByRole('region', {
+      name: 'Uložení čel v korpusu (vložené / naložené)',
+    });
+    expect((within(framingRegionAfter).getByLabelText('Půda') as HTMLSelectElement).value).toBe(
+      'vložená',
+    );
+
+    // Click Bok levý in 3D view and verify contextual Vybraný dílec exposes Uložení čela na dílci
+    const threeDSvg = screen.getByRole('img', { name: /3D pohled na skříňku/i });
+    const bokLevyGroup = Array.from(threeDSvg.querySelectorAll('g.cursor-pointer')).find((g) =>
+      g.querySelector('title')?.textContent?.includes('· Bok levý:'),
+    );
+    expect(bokLevyGroup).toBeDefined();
+    if (bokLevyGroup) {
+      fireEvent.click(bokLevyGroup);
+      const partCard = screen.getByLabelText(/Parametry vybraného dílce Bok levý/i);
+      const framingSelect = within(partCard).getByLabelText(
+        'Uložení čela na dílci',
+      ) as HTMLSelectElement;
+      expect(framingSelect.value).toBe('vložená');
+      fireEvent.click(within(partCard).getByRole('button', { name: 'Zrušit výběr' }));
+    }
+
+    // Verify JSON export/import and localStorage round-trip preserve frontFraming
+    const proj = createDefaultProject();
+    proj.cabinets[0].frontFraming = {
+      top: 'naložená',
+      bottom: 'naložená',
+      left: 'vložená',
+      right: 'vložená',
+    };
+    const exportedFraming = serializeProjectForExport(proj);
+    const parsedFraming = parseImportedProjectJson(exportedFraming);
+    expect(parsedFraming.project.cabinets[0].frontFraming).toEqual({
+      top: 'naložená',
+      bottom: 'naložená',
+      left: 'vložená',
+      right: 'vložená',
+    });
+    window.localStorage.setItem(
+      WORKSPACE_STORAGE_KEY,
+      JSON.stringify({
+        project: parsedFraming.project,
+        hardwareProfiles: parsedFraming.hardwareProfiles,
+        selectedCabinetId: parsedFraming.project.cabinets[0].id,
+      }),
+    );
+    expect(loadWorkspaceState().project.cabinets[0].frontFraming).toEqual({
+      top: 'naložená',
+      bottom: 'naložená',
+      left: 'vložená',
+      right: 'vložená',
+    });
+  });
+
+  it('renders real manufacturer decor/surface swatches with SVG fallback in MaterialPicker', () => {
+    render(<App />);
+
+    // Default cabinet swatches render real Egger W960 SM img tags and fall back cleanly on error
+    const inlineTextures = screen.getAllByRole('img', { name: /Textura materiálu/i });
+    const firstImg = inlineTextures.find((el) => el.tagName.toLowerCase() === 'img');
+    expect(firstImg).toBeDefined();
+    expect(firstImg).toHaveAttribute('src', '/textures/decors/egger-w960.jpg');
+
+    if (firstImg) {
+      fireEvent.error(firstImg);
+      const afterError = screen.getAllByRole('img', { name: /Textura materiálu/i });
+      expect(afterError[0].tagName.toLowerCase()).toBe('svg');
+    }
+
+    // Open MaterialPicker and inspect ST10 wood pore surface swatch + Czech tooltip label
+    fireEvent.click(screen.getByRole('button', { name: 'Změnit materiál korpusu' }));
+    const dialog = screen.getByRole('dialog', { name: 'Výběr materiálu korpusu' });
+    const searchInput = within(dialog).getByLabelText('Hledat materiál');
+    fireEvent.change(searchInput, { target: { value: 'H1145' } });
+
+    const pickerTexImg = within(dialog)
+      .getAllByRole('img', { name: /Textura materiálu/i })
+      .find((el) => el.tagName.toLowerCase() === 'img');
+    expect(pickerTexImg).toHaveAttribute('src', '/textures/decors/egger-h1145.jpg');
+
+    const pickerSurfImg = within(dialog)
+      .getAllByRole('img', { name: /Struktura povrchu/i })
+      .find((el) => el.tagName.toLowerCase() === 'img');
+    expect(pickerSurfImg).toHaveAttribute('src', '/textures/surfaces/egger-st10.jpg');
+
+    const surfFigure = pickerSurfImg?.closest('figure');
+    expect(surfFigure).not.toBeNull();
+    if (surfFigure) {
+      fireEvent.mouseEnter(surfFigure);
+      expect(screen.getByRole('tooltip')).toHaveTextContent(/Hluboká přírodní struktura \(ST10\)/);
+      fireEvent.mouseLeave(surfFigure);
+    }
+
+    // Raw DTDS board uses procedural SVG fallback without broken img elements
+    fireEvent.change(searchInput, { target: { value: 'Surová dřevotříska' } });
+    const rawSwatches = within(dialog).getAllByRole('img', { name: /Textura materiálu/i });
+    expect(rawSwatches.length).toBeGreaterThan(0);
+    expect(rawSwatches.every((el) => el.tagName.toLowerCase() === 'svg')).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Zavřít' }));
+  });
+
+  it('renders textured 3D/2D/Set SVG layers with grain orientation and toggles cleanly to Technický pohled', () => {
+    render(<App />);
+
+    const realTexBtn = screen.getByRole('button', { name: 'Reálné textury' });
+    const techViewBtn = screen.getByRole('button', { name: 'Technický pohled' });
+    expect(realTexBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(techViewBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Select textured wood decor for carcass so grain matrix rotation is exercised
+    fireEvent.click(screen.getByRole('button', { name: 'Změnit materiál korpusu' }));
+    const dialog = screen.getByRole('dialog', { name: 'Výběr materiálu korpusu' });
+    fireEvent.change(within(dialog).getByLabelText('Hledat materiál'), {
+      target: { value: 'H1145' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Filtr tloušťky'), { target: { value: '18' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Vybrat' }));
+
+    const threeDSvg = screen.getByRole('img', { name: /3D pohled na skříňku/i });
+    expect(threeDSvg).toHaveAttribute('data-textured-mode', 'textures');
+    const texturedFaces = threeDSvg.querySelectorAll('[data-textured-face="image"]');
+    expect(texturedFaces.length).toBeGreaterThan(0);
+    const firstImage = texturedFaces[0].querySelector('image');
+    expect(firstImage).toHaveAttribute('href', '/textures/decors/egger-h1145.jpg');
+    expect(firstImage?.getAttribute('transform')).toMatch(/^matrix\(/);
+
+    // Click Bok levý broad face and verify rotating grain from svisle -> vodorovně updates transform matrix
+    const findBokLevyTexturedFace = () =>
+      Array.from(threeDSvg.querySelectorAll('g.cursor-pointer')).find(
+        (g) =>
+          g.querySelector('title')?.textContent?.includes('· Bok levý:') &&
+          g.querySelector('[data-textured-face="image"]') !== null,
+      );
+    const bokLevyGroup = findBokLevyTexturedFace();
+    expect(bokLevyGroup).toBeDefined();
+    if (bokLevyGroup) {
+      const beforeTransform = bokLevyGroup.querySelector('image')?.getAttribute('transform');
+      expect(beforeTransform).toBeDefined();
+      fireEvent.click(bokLevyGroup);
+      const grainSelect = screen.getByLabelText('Směr vláken dílce') as HTMLSelectElement;
+      fireEvent.change(grainSelect, { target: { value: 'vodorovne' } });
+
+      const bokLevyAfter = findBokLevyTexturedFace();
+      const afterTransform = bokLevyAfter?.querySelector('image')?.getAttribute('transform');
+      expect(afterTransform).toBeDefined();
+      expect(afterTransform).not.toBe(beforeTransform);
+    }
+
+    // 2D elevation mode renders textured front elements
+    fireEvent.click(screen.getByRole('button', { name: '2D oba pohledy' }));
+    const twoDSvg = screen.getByRole('img', { name: /Technický výkres 2D/i });
+    expect(twoDSvg).toHaveAttribute('data-textured-mode', 'textures');
+    expect(twoDSvg.querySelectorAll('[data-textured-2d="true"]').length).toBeGreaterThan(0);
+
+    // Toggle to Technický pohled -> removes textured overlays in 2D, 3D, and Přehled sestavy
+    fireEvent.click(techViewBtn);
+    expect(techViewBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(realTexBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(twoDSvg).toHaveAttribute('data-textured-mode', 'technical');
+
+    fireEvent.click(screen.getByRole('button', { name: '3D pohled' }));
+    const threeDSvgTech = screen.getByRole('img', { name: /3D pohled na skříňku/i });
+    expect(threeDSvgTech).toHaveAttribute('data-textured-mode', 'technical');
+    expect(threeDSvgTech.querySelectorAll('[data-textured-face="image"]')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Přehled sestavy' }));
+    const setSvgTech = screen.getByRole('img', { name: /Přehled celé sestavy skříněk/i });
+    expect(setSvgTech).toHaveAttribute('data-textured-mode', 'technical');
+
+    fireEvent.click(realTexBtn);
+    expect(setSvgTech).toHaveAttribute('data-textured-mode', 'textures');
+    expect(setSvgTech.querySelectorAll('[data-textured-face="image"]').length).toBeGreaterThan(0);
+  });
 });

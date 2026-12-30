@@ -1,5 +1,11 @@
 import { useId, useMemo, useState } from 'react';
 import type { MaterialCategory, MaterialItem } from '../types/cabinet';
+import {
+  getMaterialTextureEntry,
+  getSwatchFallbackSpec,
+  type MaterialTextureEntry,
+  type SwatchFallbackSpec,
+} from '../utils/materialTextures';
 
 interface MaterialPickerProps {
   isOpen: boolean;
@@ -9,18 +15,6 @@ interface MaterialPickerProps {
   initialThicknessFilter?: number | 'ALL';
   onSelect: (material: MaterialItem) => void;
   onClose: () => void;
-}
-
-interface DecorVisualSpec {
-  baseColor: string;
-  accentColor: string;
-  kind: 'wood' | 'stone' | 'raw' | 'uni';
-}
-
-interface SurfaceStructureSpec {
-  code: string;
-  label: string;
-  pattern: 'pores' | 'pebble' | 'gloss' | 'raw' | 'matte';
 }
 
 const MATERIAL_CATEGORIES: MaterialCategory[] = [
@@ -41,80 +35,10 @@ function formatGrainDirection(dir: MaterialItem['defaultGrainDirection']): strin
   return dir === 'po-delce' ? 'Po délce' : 'Libovolně';
 }
 
-function resolveDecorVisual(material: MaterialItem): DecorVisualSpec {
-  const n = material.name.toLowerCase();
-  const code = (material.decorCode ?? '').toLowerCase();
-
-  if (n.includes('čern') || code.includes('u999')) {
-    return { baseColor: '#1e293b', accentColor: '#334155', kind: 'uni' };
-  }
-  if (n.includes('antracit') || n.includes('grafit') || code.includes('u963') || code.includes('u961')) {
-    return { baseColor: '#475569', accentColor: '#64748b', kind: 'uni' };
-  }
-  if (n.includes('šed') || code.includes('u708') || code.includes('u732') || code.includes('u727')) {
-    return { baseColor: '#cbd5e1', accentColor: '#94a3b8', kind: 'uni' };
-  }
-  if (n.includes('kašmír') || n.includes('béž') || code.includes('u702') || code.includes('u201')) {
-    return { baseColor: '#d6cfc2', accentColor: '#bfb5a4', kind: 'uni' };
-  }
-  if (n.includes('beton') || n.includes('kámen') || n.includes('mramor') || code.startsWith('f')) {
-    return { baseColor: '#9ca3af', accentColor: '#6b7280', kind: 'stone' };
-  }
-  if (n.includes('ořech') || code.includes('h3734') || n.includes('tmav')) {
-    return { baseColor: '#7c5338', accentColor: '#5c3b25', kind: 'wood' };
-  }
-  if (n.includes('dub') || n.includes('halifax') || n.includes('bardolino') || code.startsWith('h1')) {
-    return { baseColor: '#c7a47b', accentColor: '#9f7b52', kind: 'wood' };
-  }
-  if (n.includes('buk') || n.includes('javor') || n.includes('bříza') || n.includes('smrk') || n.includes('borovice')) {
-    return { baseColor: '#dfc096', accentColor: '#bc9665', kind: 'wood' };
-  }
-  if (material.category === 'DTDS' || material.category === 'PT' || n.includes('surov')) {
-    return { baseColor: '#cbb28a', accentColor: '#a68b60', kind: 'raw' };
-  }
-  if (n.includes('bíl') || code.includes('w960') || code.includes('w980') || code.includes('w1000')) {
-    return { baseColor: '#f8fafc', accentColor: '#e2e8f0', kind: 'uni' };
-  }
-  if (material.defaultGrainDirection === 'po-delce') {
-    return { baseColor: '#c5a076', accentColor: '#9a734a', kind: 'wood' };
-  }
-  return { baseColor: '#e2e8f0', accentColor: '#cbd5e1', kind: 'uni' };
-}
-
-function resolveSurfaceStructure(material: MaterialItem): SurfaceStructureSpec {
-  const match = material.name.match(/\b(ST\d{1,2}|SM|PE|BS|HG|PG|PR|SU|VL|MAT)\b/i);
-  const rawCode = match ? match[1].toUpperCase() : null;
-  const n = material.name.toLowerCase();
-
-  if (rawCode === 'HG' || rawCode === 'PG' || n.includes('lesk')) {
-    return { code: rawCode ?? 'LESK', label: 'Vysoký lesk', pattern: 'gloss' };
-  }
-  if (rawCode === 'PE' || n.includes('perlič')) {
-    return { code: 'PE', label: 'Perlička (jemná)', pattern: 'pebble' };
-  }
-  if (rawCode && /^ST(10|12|22|28|36|37|38|40)$/.test(rawCode)) {
-    return { code: rawCode, label: `Struktura ${rawCode} (pór)`, pattern: 'pores' };
-  }
-  if (rawCode === 'ST9' || rawCode === 'SM' || rawCode === 'MAT') {
-    return { code: rawCode, label: `Hladká matná (${rawCode})`, pattern: 'matte' };
-  }
-  if (rawCode === 'BS') {
-    return { code: 'BS', label: 'Kancelářská struktura', pattern: 'pebble' };
-  }
-  if (material.category === 'DTDS' || material.category === 'MDF' || n.includes('surov')) {
-    return { code: rawCode ?? 'SUROVÁ', label: 'Surový broušený povrch', pattern: 'raw' };
-  }
-  if (material.defaultGrainDirection === 'po-delce') {
-    return { code: rawCode ?? 'DŘEVO', label: 'Struktura dřeva', pattern: 'pores' };
-  }
-  return { code: rawCode ?? 'STD', label: 'Standardní hladký povrch', pattern: 'matte' };
-}
-
 interface SwatchSvgProps {
   kind: 'texture' | 'structure';
   material: MaterialItem;
-  decor: DecorVisualSpec;
-  structure: SurfaceStructureSpec;
+  spec: SwatchFallbackSpec;
   gradId: string;
   className: string;
   ariaHidden?: boolean;
@@ -123,8 +47,7 @@ interface SwatchSvgProps {
 function MaterialSwatchSvg({
   kind,
   material,
-  decor,
-  structure,
+  spec,
   gradId,
   className,
   ariaHidden,
@@ -139,9 +62,9 @@ function MaterialSwatchSvg({
         aria-label={ariaHidden ? undefined : `Textura materiálu ${material.name}`}
       >
         {!ariaHidden && <title>{`Textura / dekor: ${material.name}`}</title>}
-        <rect x="0" y="0" width="64" height="44" fill={decor.baseColor} />
-        {decor.kind === 'wood' && (
-          <g stroke={decor.accentColor} strokeOpacity="0.6" fill="none">
+        <rect x="0" y="0" width="64" height="44" fill={spec.baseColor} />
+        {spec.kind === 'wood' && (
+          <g stroke={spec.accentColor} strokeOpacity="0.6" fill="none">
             <path d="M0 7 Q20 5 40 8 T64 7" strokeWidth="1.2" />
             <path d="M0 15 Q16 18 36 14 T64 16" strokeWidth="1" />
             <path d="M0 24 Q24 21 44 25 T64 23" strokeWidth="1.4" />
@@ -149,8 +72,8 @@ function MaterialSwatchSvg({
             <ellipse cx="44" cy="24" rx="6" ry="2.2" strokeWidth="0.9" />
           </g>
         )}
-        {decor.kind === 'stone' && (
-          <g fill={decor.accentColor} fillOpacity="0.45">
+        {spec.kind === 'stone' && (
+          <g fill={spec.accentColor} fillOpacity="0.45">
             <circle cx="12" cy="11" r="2" />
             <circle cx="28" cy="19" r="3" />
             <circle cx="48" cy="10" r="1.8" />
@@ -159,16 +82,16 @@ function MaterialSwatchSvg({
             <circle cx="38" cy="28" r="1.6" />
           </g>
         )}
-        {decor.kind === 'raw' && (
-          <g stroke={decor.accentColor} strokeOpacity="0.45" strokeWidth="0.9">
+        {spec.kind === 'raw' && (
+          <g stroke={spec.accentColor} strokeOpacity="0.45" strokeWidth="0.9">
             <line x1="6" y1="8" x2="18" y2="11" />
             <line x1="25" y1="18" x2="39" y2="16" />
             <line x1="42" y1="30" x2="57" y2="33" />
             <line x1="10" y1="31" x2="21" y2="28" />
           </g>
         )}
-        {decor.kind === 'uni' && (
-          <rect x="0" y="0" width="64" height="44" fill={decor.accentColor} fillOpacity="0.16" />
+        {spec.kind === 'uni' && (
+          <rect x="0" y="0" width="64" height="44" fill={spec.accentColor} fillOpacity="0.16" />
         )}
       </svg>
     );
@@ -180,9 +103,9 @@ function MaterialSwatchSvg({
       className={className}
       role={ariaHidden ? undefined : 'img'}
       aria-hidden={ariaHidden || undefined}
-      aria-label={ariaHidden ? undefined : `Struktura povrchu ${structure.label}`}
+      aria-label={ariaHidden ? undefined : `Struktura povrchu ${spec.structureLabel}`}
     >
-      {!ariaHidden && <title>{`Struktura povrchu: ${structure.label}`}</title>}
+      {!ariaHidden && <title>{`Struktura povrchu: ${spec.structureLabel}`}</title>}
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#ffffff" stopOpacity="0.45" />
@@ -193,7 +116,7 @@ function MaterialSwatchSvg({
       <rect x="0" y="0" width="64" height="44" fill="#e2e8f0" />
       <rect x="0" y="0" width="64" height="44" fill={`url(#${gradId})`} />
 
-      {structure.pattern === 'pores' && (
+      {spec.structurePattern === 'pores' && (
         <g stroke="#475569" strokeOpacity="0.55" strokeWidth="1">
           <line x1="2" y1="6" x2="62" y2="6" strokeDasharray="7 3 12 2" />
           <line x1="4" y1="12" x2="60" y2="12" strokeDasharray="10 4 6 3" />
@@ -204,7 +127,7 @@ function MaterialSwatchSvg({
         </g>
       )}
 
-      {structure.pattern === 'pebble' && (
+      {spec.structurePattern === 'pebble' && (
         <g fill="#475569" fillOpacity="0.42">
           {[8, 18, 28, 38, 48, 56].map((x) =>
             [8, 17, 26, 35].map((y) => (
@@ -214,11 +137,11 @@ function MaterialSwatchSvg({
         </g>
       )}
 
-      {structure.pattern === 'gloss' && (
+      {spec.structurePattern === 'gloss' && (
         <polygon points="8,0 26,0 50,44 32,44" fill="#ffffff" fillOpacity="0.72" />
       )}
 
-      {structure.pattern === 'raw' && (
+      {spec.structurePattern === 'raw' && (
         <g stroke="#64748b" strokeOpacity="0.5" strokeWidth="0.9">
           <line x1="4" y1="10" x2="22" y2="16" />
           <line x1="28" y1="8" x2="48" y2="5" />
@@ -228,7 +151,7 @@ function MaterialSwatchSvg({
         </g>
       )}
 
-      {structure.pattern === 'matte' && (
+      {spec.structurePattern === 'matte' && (
         <g stroke="#64748b" strokeOpacity="0.22" strokeWidth="0.8">
           <line x1="0" y1="11" x2="64" y2="11" />
           <line x1="0" y1="22" x2="64" y2="22" />
@@ -238,9 +161,79 @@ function MaterialSwatchSvg({
 
       <rect x="2" y="29" width="38" height="13" rx="2" fill="#0f172a" fillOpacity="0.72" />
       <text x="21" y="38.5" textAnchor="middle" fontSize="8" fontWeight="700" fill="#ffffff">
-        {structure.code}
+        {spec.structureCode}
       </text>
     </svg>
+  );
+}
+
+interface SwatchThumbnailProps {
+  kind: 'texture' | 'structure';
+  material: MaterialItem;
+  entry: MaterialTextureEntry;
+  spec: SwatchFallbackSpec;
+  gradId: string;
+  className: string;
+  ariaHidden?: boolean;
+}
+
+function MaterialSwatchThumbnail({
+  kind,
+  material,
+  entry,
+  spec,
+  gradId,
+  className,
+  ariaHidden,
+}: SwatchThumbnailProps) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const src = kind === 'texture' ? entry.texturePath : entry.surfacePath;
+
+  if (src && !imageFailed) {
+    if (kind === 'texture') {
+      return (
+        <img
+          src={src}
+          alt={ariaHidden ? '' : `Textura materiálu ${material.name}`}
+          title={ariaHidden ? undefined : `Textura / dekor: ${material.name}`}
+          aria-hidden={ariaHidden || undefined}
+          loading="lazy"
+          onError={() => setImageFailed(true)}
+          className={`${className} object-cover`}
+        />
+      );
+    }
+
+    return (
+      <div className={`relative overflow-hidden ${className}`}>
+        <img
+          src={src}
+          alt={ariaHidden ? '' : `Struktura povrchu ${spec.structureLabel}`}
+          title={ariaHidden ? undefined : `Struktura povrchu: ${spec.structureLabel}`}
+          aria-hidden={ariaHidden || undefined}
+          loading="lazy"
+          onError={() => setImageFailed(true)}
+          className="h-full w-full object-cover"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-0.5 bottom-0.5 rounded bg-slate-900/75 px-1 py-px text-[8px] font-bold leading-none text-white"
+        >
+          {spec.structureCode}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <MaterialSwatchSvg
+      kind={kind}
+      material={material}
+      spec={spec}
+      gradId={gradId}
+      className={className}
+      ariaHidden={ariaHidden}
+    />
   );
 }
 
@@ -254,8 +247,8 @@ export function MaterialSampleSwatches({
   size = 'sm',
 }: MaterialSampleSwatchesProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const decor = resolveDecorVisual(material);
-  const structure = resolveSurfaceStructure(material);
+  const entry = getMaterialTextureEntry(material);
+  const spec = getSwatchFallbackSpec(material, entry);
   const boxClass = size === 'md' ? 'h-12 w-16' : 'h-9 w-12';
 
   const [zoomState, setZoomState] = useState<{
@@ -266,8 +259,8 @@ export function MaterialSampleSwatches({
 
   const openZoom = (kind: 'texture' | 'structure', target: HTMLElement) => {
     const rect = target.getBoundingClientRect();
-    const popupW = 224;
-    const popupH = 200;
+    const popupW = 228;
+    const popupH = 220;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
 
@@ -293,11 +286,12 @@ export function MaterialSampleSwatches({
         onFocus={(e) => openZoom('texture', e.currentTarget)}
         onBlur={() => setZoomState(null)}
       >
-        <MaterialSwatchSvg
+        <MaterialSwatchThumbnail
+          key={`${material.id}-tex-${entry.texturePath ?? 'svg'}`}
           kind="texture"
           material={material}
-          decor={decor}
-          structure={structure}
+          entry={entry}
+          spec={spec}
           gradId={`sheen-sm-${uid}`}
           className={`${boxClass} rounded border border-slate-300 shadow-2xs transition hover:border-emerald-600`}
         />
@@ -314,11 +308,12 @@ export function MaterialSampleSwatches({
         onFocus={(e) => openZoom('structure', e.currentTarget)}
         onBlur={() => setZoomState(null)}
       >
-        <MaterialSwatchSvg
+        <MaterialSwatchThumbnail
+          key={`${material.id}-surf-${entry.surfacePath ?? 'svg'}`}
           kind="structure"
           material={material}
-          decor={decor}
-          structure={structure}
+          entry={entry}
+          spec={spec}
           gradId={`sheen-sm-${uid}`}
           className={`${boxClass} rounded border border-slate-300 shadow-2xs transition hover:border-emerald-600`}
         />
@@ -336,19 +331,27 @@ export function MaterialSampleSwatches({
           <div className="mb-1.5 text-[11px] font-bold text-slate-900">
             {zoomState.kind === 'texture'
               ? 'Zvětšená textura dekoru'
-              : `Struktura povrchu: ${structure.label}`}
+              : `Struktura povrchu: ${entry.finishLabelCz}`}
           </div>
-          <MaterialSwatchSvg
+          <MaterialSwatchThumbnail
+            key={`${material.id}-zoom-${zoomState.kind}-${entry.texturePath ?? 'svg'}-${entry.surfacePath ?? 'svg'}`}
             kind={zoomState.kind}
             material={material}
-            decor={decor}
-            structure={structure}
+            entry={entry}
+            spec={spec}
             gradId={`sheen-lg-${uid}`}
             className="h-36 w-full rounded-lg border border-slate-300"
             ariaHidden
           />
-          <div className="mt-1.5 text-[10px] leading-tight text-slate-600">
+          <div className="mt-1.5 text-[10px] font-medium leading-tight text-slate-700">
             {material.name}
+          </div>
+          <div className="mt-1 flex items-center gap-1.5 text-[9.5px] text-slate-500">
+            <span
+              className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300"
+              style={{ backgroundColor: entry.dominantColorHex }}
+            />
+            <span className="truncate">{entry.finishLabelCz}</span>
           </div>
         </div>
       )}
@@ -523,6 +526,7 @@ export function MaterialPicker({
               <tbody className="divide-y divide-slate-100">
                 {filteredMaterials.slice(0, 150).map((item) => {
                   const isCurrent = item.id === selectedMaterialId;
+                  const entry = getMaterialTextureEntry(item);
                   return (
                     <tr
                       key={item.id}
@@ -544,6 +548,7 @@ export function MaterialPicker({
                           ID {item.id}
                           {item.manufacturer ? ` · ${item.manufacturer}` : ''}
                           {item.decorCode ? ` · dekor ${item.decorCode}` : ''}
+                          {` · ${entry.finishLabelCz}`}
                         </div>
                       </td>
                       <td className="px-2 py-2 font-medium text-slate-700">{item.category}</td>

@@ -347,25 +347,25 @@ describe('Pure Fronts Engine (Doors & StrongBox/StrongRoll Drawers)', () => {
     expect(zadaPanels).toHaveLength(3);
     expect(celoPanels).toHaveLength(3);
 
-    // Verify StrongBox cutting formulas: Dno = (NL - 7) × (LW - 75), Záda = (LW - 89) × (186 | 122 | 68)
+    // Verify StrongBox cutting formulas: Dno = (NL - 7) × (LW - 75), Záda = (LW - 89) × (188 | 124 | 70)
     expect(dnoPanels[0].lengthMm).toBe(450 - 7);
     expect(dnoPanels[0].widthMm).toBe(564 - 75);
     expect(dnoPanels[0].thicknessMm).toBe(16);
     expect(dnoPanels[0].edges).toEqual({ hrana1Mm: 0, hrana2Mm: 0, hrana3Mm: 0, hrana4Mm: 0 });
 
     expect(zadaPanels[0].lengthMm).toBe(564 - 89);
-    expect(zadaPanels[0].widthMm).toBe(186);
+    expect(zadaPanels[0].widthMm).toBe(188);
     expect(zadaPanels[0].edges).toEqual({ hrana1Mm: 0, hrana2Mm: 0, hrana3Mm: 0.45, hrana4Mm: 0 });
 
     expect(dnoPanels[1].lengthMm).toBe(500 - 7);
     expect(dnoPanels[1].widthMm).toBe(564 - 75);
     expect(zadaPanels[1].lengthMm).toBe(564 - 89);
-    expect(zadaPanels[1].widthMm).toBe(122);
+    expect(zadaPanels[1].widthMm).toBe(124);
 
     expect(dnoPanels[2].lengthMm).toBe(450 - 7);
     expect(dnoPanels[2].widthMm).toBe(564 - 75);
     expect(zadaPanels[2].lengthMm).toBe(564 - 89);
-    expect(zadaPanels[2].widthMm).toBe(68);
+    expect(zadaPanels[2].widthMm).toBe(70);
 
     // Verify outer Čelo zásuvky ABS = 2 mm all 4 sides, vertical 2 mm gaps, and centered handle holes
     expect(celoPanels[0].lengthMm).toBe(596);

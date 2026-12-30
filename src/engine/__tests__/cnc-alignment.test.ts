@@ -191,7 +191,8 @@ describe('CNC Horní/Spodní coordinate math & 0.0 mm 3D mating-hole alignment',
     const horniGrooveOnDno = dno.cncOperations.filter(
       (op) => op.Plocha === 'Horní' && op.Typ === 'Řezání drážky',
     );
-    expect(spodniOpsOnDno.length).toBe(6); // 6 ø15 cam housings on underside of Dno
+    expect(spodniOpsOnDno.filter((op) => op.Ø === 15).length).toBe(6); // 6 ø15 cam housings on underside of Dno
+    expect(spodniOpsOnDno.length).toBe(7); // 6 ø15 cam housings + 1 ø8 anti-kick plinth dowel on underside of Dno
     expect(horniGrooveOnDno.length).toBe(1); // back groove on upper interior face of Dno
   });
 
@@ -227,10 +228,10 @@ describe('CNC Horní/Spodní coordinate math & 0.0 mm 3D mating-hole alignment',
     const faceDowels = separateRes.cncOperations.filter(
       (op) => op.Typ === 'Neprůchozí' && op.Ø === 8 && op['d / hl'] === 12,
     );
-    // 4 seams × 2 dowels = 8 dowel joints
-    expect(separateEdgeDowels.length).toBe(8);
-    expect(faceDowels.length).toBe(8);
-    expect(separateRes.bom.hardware.find((h) => h.code === 'M1200015')?.quantity).toBe(8);
+    // 4 corner seams × 2 + 2 front plinth side seams × 1 + 1 anti-kick top dowel into Dno (width 750 > 500) = 11 dowel joints
+    expect(separateEdgeDowels.length).toBe(11);
+    expect(faceDowels.length).toBe(11);
+    expect(separateRes.bom.hardware.find((h) => h.code === 'M1200015')?.quantity).toBe(11);
 
     // Factory-inserted kolik-installed omits d / hl (null) and omits separate M1200015 from BOM
     const installedCab = createTestCabinet({
@@ -244,7 +245,7 @@ describe('CNC Horní/Spodní coordinate math & 0.0 mm 3D mating-hole alignment',
     assertZeroTolerance3DAlignment(installedCab);
 
     const installedEdgeDowels = installedRes.cncOperations.filter((op) => op.Typ === 'Kolík 8x35');
-    expect(installedEdgeDowels.length).toBe(8);
+    expect(installedEdgeDowels.length).toBe(11);
     for (const op of installedEdgeDowels) {
       expect(op['d / hl']).toBeNull();
     }
@@ -253,7 +254,7 @@ describe('CNC Horní/Spodní coordinate math & 0.0 mm 3D mating-hole alignment',
 
   it('enforces configurable 50 mm edge offset, 32 mm fastener-to-dowel spacing, and > 500 mm auto middle joint', () => {
     const shallowCab = createTestCabinet({
-      depthMm: 500, // threshold is strictly > 500 mm -> 2 pairs per seam (8 pairs total)
+      depthMm: 500, // threshold is strictly > 500 mm -> 2 pairs per corner seam + 2 plinth pairs = 10 pairs total
       back: { ...createDefaultBackParams(MAT_HDF_3), mode: 'vložená', useEdgeRabbet: false },
       joinery: {
         ...createDefaultJoineryConfig('standard-100-screw'),
@@ -263,10 +264,10 @@ describe('CNC Horní/Spodní coordinate math & 0.0 mm 3D mating-hole alignment',
       },
     });
     const shallowRes = calculateCabinet(shallowCab);
-    expect(shallowRes.hardwareCounts.camBoltCount).toBe(8);
+    expect(shallowRes.hardwareCounts.camBoltCount).toBe(10);
 
     const deepCab = createTestCabinet({
-      depthMm: 501, // > 500 mm -> auto middle joint activates -> 3 pairs per seam (12 pairs total)
+      depthMm: 501, // > 500 mm -> auto middle joint activates -> 3 pairs per corner seam + 2 plinth pairs = 14 pairs total
       back: { ...createDefaultBackParams(MAT_HDF_3), mode: 'vložená', useEdgeRabbet: false },
       joinery: {
         ...createDefaultJoineryConfig('standard-100-screw'),
@@ -276,7 +277,7 @@ describe('CNC Horní/Spodní coordinate math & 0.0 mm 3D mating-hole alignment',
       },
     });
     const deepRes = calculateCabinet(deepCab);
-    expect(deepRes.hardwareCounts.camBoltCount).toBe(12);
+    expect(deepRes.hardwareCounts.camBoltCount).toBe(14);
 
     // Check exact Z coordinates on dno-levy seam: rear (50, 82), middle (250.5 - 16 = 234.5, 266.5), front (451, 419)
     const dnoLevyPairs = deepRes.matingPairs.filter((p) => p.jointId === 'dno-levy');

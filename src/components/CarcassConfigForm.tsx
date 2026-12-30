@@ -7,18 +7,20 @@ import {
 import {
   type CalculatedPanel,
   type CalculatedZone,
+  computeAvailableDrawerDepthMm,
   createEmptyInteriorZone,
-  DEFAULT_FRONT_BUFFER_Z_MM,
   DEFAULT_FRONT_GAP_MM,
   findLayoutNodeById,
   getAvailableDrawerLengths,
   getAvailableDrawerSideHeights,
   getDefaultHardwareCatalog,
+  normalizeOuterCarcassFrontFraming,
   removeDrawerFromZone,
   removeShelfFromZone,
   removeSplitNode,
   selectBestDrawerSlide,
   setZoneFront,
+  syncZoneOverlaysWithFraming,
   updateDividerJointOverride,
   updateDrawerInZone,
   updateShelfInZone,
@@ -56,6 +58,8 @@ import type {
   LayoutNode,
   LayoutZoneNode,
   MaterialItem,
+  OuterCarcassFrontFraming,
+  OuterCarcassFrontMode,
   PanelCncEdges,
   PanelGrainOrientation,
   SharedDividerPinMode,
@@ -128,7 +132,12 @@ const GRAIN_ROLES: Array<{ role: CabinetPartRole; label: string }> = [
   { role: 'sokl', label: 'Sokl' },
 ];
 
-const JOINT_LABELS: Array<{ id: CarcassJointId; label: string; topModeOnly?: TopMode }> = [
+const JOINT_LABELS: Array<{
+  id: CarcassJointId;
+  label: string;
+  topModeOnly?: TopMode;
+  baseModeOnly?: BaseMode;
+}> = [
   { id: 'dno-levy', label: 'Dno ↔ Bok levý' },
   { id: 'dno-pravy', label: 'Dno ↔ Bok pravý' },
   { id: 'puda-levy', label: 'Půda ↔ Bok levý' },
@@ -137,7 +146,53 @@ const JOINT_LABELS: Array<{ id: CarcassJointId; label: string; topModeOnly?: Top
   { id: 'trnoz-predni-pravy', label: 'Trnož přední ↔ Bok pravý', topModeOnly: 'trnože' },
   { id: 'trnoz-zadni-levy', label: 'Trnož zadní ↔ Bok levý', topModeOnly: 'trnože' },
   { id: 'trnoz-zadni-pravy', label: 'Trnož zadní ↔ Bok pravý', topModeOnly: 'trnože' },
+  { id: 'sokl-predni-levy', label: 'Sokl přední ↔ Bok levý', baseModeOnly: 'boky-na-zem' },
+  { id: 'sokl-predni-pravy', label: 'Sokl přední ↔ Bok pravý', baseModeOnly: 'boky-na-zem' },
+  { id: 'sokl-zadni-levy', label: 'Sokl zadní ↔ Bok levý', baseModeOnly: 'boky-na-zem' },
+  { id: 'sokl-zadni-pravy', label: 'Sokl zadní ↔ Bok pravý', baseModeOnly: 'boky-na-zem' },
 ];
+
+const OUTER_FRAMING_SIDES: Array<{
+  key: keyof OuterCarcassFrontFraming;
+  label: string;
+}> = [
+  { key: 'top', label: 'Půda' },
+  { key: 'bottom', label: 'Dno' },
+  { key: 'left', label: 'Bok levý' },
+  { key: 'right', label: 'Bok pravý' },
+];
+
+const OUTER_FRAMING_PRESETS: Array<{
+  id: string;
+  label: string;
+  framing: OuterCarcassFrontFraming;
+}> = [
+  {
+    id: 'all-overlay',
+    label: 'Vše naložená',
+    framing: { top: 'naložená', bottom: 'naložená', left: 'naložená', right: 'naložená' },
+  },
+  {
+    id: 'sides-inset',
+    label: 'Boky vložené · Půda/Dno naložené',
+    framing: { top: 'naložená', bottom: 'naložená', left: 'vložená', right: 'vložená' },
+  },
+  {
+    id: 'all-inset',
+    label: 'Vše vložená',
+    framing: { top: 'vložená', bottom: 'vložená', left: 'vložená', right: 'vložená' },
+  },
+];
+
+function getFramingSideForCarcassRole(
+  role: CabinetPartRole,
+): keyof OuterCarcassFrontFraming | null {
+  if (role === 'bok-levy') return 'left';
+  if (role === 'bok-pravy') return 'right';
+  if (role === 'dno') return 'bottom';
+  if (role === 'puda' || role === 'trnoz') return 'top';
+  return null;
+}
 
 export function CarcassConfigForm({
   cabinet,
@@ -309,6 +364,17 @@ export function CarcassConfigForm({
     });
   };
 
+  const normalizedFrontFraming = normalizeOuterCarcassFrontFraming(cabinet.frontFraming);
+
+  const handleFrontFramingChange = (nextFraming: OuterCarcassFrontFraming) => {
+    const syncedInterior = syncZoneOverlaysWithFraming(interiorRoot, zones, nextFraming);
+    onChange({
+      ...cabinet,
+      frontFraming: nextFraming,
+      interior: syncedInterior,
+    });
+  };
+
   const handlePanelEdgeOverrideChange = (
     panelKey: string,
     edgeKey: keyof PanelCncEdges,
@@ -345,8 +411,13 @@ export function CarcassConfigForm({
   };
 
   const visibleJoints = JOINT_LABELS.filter((joint) => {
-    if (joint.topModeOnly === 'trnože') return cabinet.topMode === 'trnože';
-    if (joint.id.startsWith('puda-')) return cabinet.topMode !== 'trnože';
+    if (joint.topModeOnly === 'trnože' && cabinet.topMode !== 'trnože') return false;
+    if (joint.id.startsWith('puda-') && cabinet.topMode === 'trnože') return false;
+    if (joint.baseModeOnly === 'boky-na-zem') {
+      if (cabinet.baseMode !== 'boky-na-zem' || cabinet.plinth.heightMm <= 0) return false;
+      if (joint.id.startsWith('sokl-predni-')) return cabinet.plinth.includeFrontPlinthBoard;
+      if (joint.id.startsWith('sokl-zadni-')) return Boolean(cabinet.plinth.includeRearPlinthRail);
+    }
     return true;
   });
 
@@ -359,6 +430,8 @@ export function CarcassConfigForm({
         if (key === 'puda') return joint.id.startsWith('puda-');
         if (key === 'trnoz-predni') return joint.id.startsWith('trnoz-predni-');
         if (key === 'trnoz-zadni') return joint.id.startsWith('trnoz-zadni-');
+        if (key === 'sokl-predni') return joint.id.startsWith('sokl-predni-');
+        if (key === 'sokl-zadni') return joint.id.startsWith('sokl-zadni-');
         return false;
       })
     : [];
@@ -638,27 +711,51 @@ export function CarcassConfigForm({
                     className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
                   />
                 </div>
-                <div>
-                  <label
-                    className="block font-medium text-slate-700"
-                    htmlFor="selected-panel-sokl-recess"
-                  >
-                    Odsazení zepředu (mm)
-                  </label>
-                  <input
-                    id="selected-panel-sokl-recess"
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={cabinet.plinth.frontRecessMm}
-                    onChange={(e) =>
-                      updatePlinth({
-                        frontRecessMm: Math.max(0, Number(e.target.value) || 0),
-                      })
-                    }
-                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
-                  />
-                </div>
+                {selectedEntry.key === 'sokl-zadni' ? (
+                  <div>
+                    <label
+                      className="block font-medium text-slate-700"
+                      htmlFor="selected-panel-sokl-rear-recess"
+                    >
+                      Odsazení zezadu (mm)
+                    </label>
+                    <input
+                      id="selected-panel-sokl-rear-recess"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={cabinet.plinth.rearRecessMm ?? 50}
+                      onChange={(e) =>
+                        updatePlinth({
+                          rearRecessMm: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label
+                      className="block font-medium text-slate-700"
+                      htmlFor="selected-panel-sokl-recess"
+                    >
+                      Odsazení zepředu (mm)
+                    </label>
+                    <input
+                      id="selected-panel-sokl-recess"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={cabinet.plinth.frontRecessMm}
+                      onChange={(e) =>
+                        updatePlinth({
+                          frontRecessMm: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
+                    />
+                  </div>
+                )}
               </>
             )}
 
@@ -683,6 +780,35 @@ export function CarcassConfigForm({
                 />
               </div>
             )}
+
+            {(() => {
+              const framingSide = getFramingSideForCarcassRole(selectedEntry.panel.role);
+              if (!framingSide) return null;
+              return (
+                <div className="sm:col-span-2">
+                  <label
+                    className="block font-medium text-slate-700"
+                    htmlFor="selected-panel-front-framing"
+                  >
+                    Uložení čela na dílci
+                  </label>
+                  <select
+                    id="selected-panel-front-framing"
+                    value={normalizedFrontFraming[framingSide]}
+                    onChange={(e) =>
+                      handleFrontFramingChange({
+                        ...normalizedFrontFraming,
+                        [framingSide]: e.target.value as OuterCarcassFrontMode,
+                      })
+                    }
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    <option value="naložená">Naložené čelo (ustoupený)</option>
+                    <option value="vložená">Vložené čelo (plná hloubka)</option>
+                  </select>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Interior divider (Příčka / Pevná přepážka) controls */}
@@ -1621,6 +1747,8 @@ export function CarcassConfigForm({
                   idPrefix="selected-door"
                   overlays={selectedFrontOwner.doorConfig.overlays}
                   zone={zones.find((z) => z.id === selectedFrontOwner.zoneId)}
+                  frontFraming={normalizedFrontFraming}
+                  onSyncFraming={handleFrontFramingChange}
                   onChange={(nextOverlays) =>
                     onChange({
                       ...cabinet,
@@ -1654,17 +1782,16 @@ export function CarcassConfigForm({
           {/* Front/box drawer controls inside contextual Vybraný dílec card */}
           {selectedFrontOwner?.kind === 'drawer' && (() => {
             const ownerZoneCalc = zones.find((z) => z.id === selectedFrontOwner.zoneId);
-            const isInset =
-              selectedFrontOwner.drawersConfig.overlays.left === 'vložená' &&
-              selectedFrontOwner.drawersConfig.overlays.right === 'vložená';
             const availDepth = ownerZoneCalc
-              ? isInset
-                ? Math.round(
-                    ownerZoneCalc.clearDepthMm -
-                      effectiveFrontMaterial.thicknessMm -
-                      DEFAULT_FRONT_BUFFER_Z_MM,
-                  )
-                : Math.round(ownerZoneCalc.clearDepthMm)
+              ? Math.round(
+                  computeAvailableDrawerDepthMm({
+                    cabinetDepthMm: cabinet.depthMm,
+                    zoneMinZ: ownerZoneCalc.bounds3D.minZ,
+                    frontThicknessMm: effectiveFrontMaterial.thicknessMm,
+                    overlays: selectedFrontOwner.drawersConfig.overlays,
+                    frontFraming: normalizedFrontFraming,
+                  }),
+                )
               : 500;
             const sideHeights = getAvailableDrawerSideHeights(
               selectedFrontOwner.drawersConfig.system,
@@ -1817,6 +1944,8 @@ export function CarcassConfigForm({
                       idPrefix="selected-drawer"
                       overlays={selectedFrontOwner.drawersConfig.overlays}
                       zone={ownerZoneCalc}
+                      frontFraming={normalizedFrontFraming}
+                      onSyncFraming={handleFrontFramingChange}
                       onChange={(nextOverlays) =>
                         onChange({
                           ...cabinet,
@@ -2033,6 +2162,7 @@ export function CarcassConfigForm({
         onSelectZone={handleSelectZone}
         onSelectPanel={onSelectPanel}
         onChangeInterior={(nextInterior) => onChange({ ...cabinet, interior: nextInterior })}
+        onSyncFraming={handleFrontFramingChange}
         onOpenFrontMaterialPicker={() => onOpenFrontMaterialPicker?.()}
         onOpenDrawerMaterialPicker={() => onOpenDrawerMaterialPicker?.()}
       />
@@ -2347,6 +2477,77 @@ export function CarcassConfigForm({
           )}
         </div>
 
+        {/* Outer carcass per-side front framing (vložené / naložené) */}
+        <div
+          className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3"
+          role="region"
+          aria-label="Uložení čel v korpusu (vložené / naložené)"
+        >
+          <div className="font-semibold text-slate-800">
+            Uložení čel v korpusu (vložené / naložené)
+          </div>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Strany nastavené jako vložené mají plnou hloubku; ostatní stěny a příčky se automaticky
+            ustoupí o tloušťku čela + 2 mm.
+          </p>
+
+          <div
+            className="mt-2 flex flex-wrap gap-1"
+            role="group"
+            aria-label="Rychlé předvolby uložení čel v korpusu"
+          >
+            {OUTER_FRAMING_PRESETS.map((preset) => {
+              const isActive =
+                normalizedFrontFraming.top === preset.framing.top &&
+                normalizedFrontFraming.bottom === preset.framing.bottom &&
+                normalizedFrontFraming.left === preset.framing.left &&
+                normalizedFrontFraming.right === preset.framing.right;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => handleFrontFramingChange({ ...preset.framing })}
+                  className={`rounded border px-2 py-1 text-[11px] font-medium transition ${
+                    isActive
+                      ? 'border-emerald-700 bg-emerald-700 text-white'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-2 gap-2">
+            {OUTER_FRAMING_SIDES.map(({ key, label }) => (
+              <div key={key}>
+                <label
+                  className="block text-[11px] text-slate-600"
+                  htmlFor={`cab-front-framing-${key}`}
+                >
+                  {label}
+                </label>
+                <select
+                  id={`cab-front-framing-${key}`}
+                  value={normalizedFrontFraming[key]}
+                  onChange={(e) =>
+                    handleFrontFramingChange({
+                      ...normalizedFrontFraming,
+                      [key]: e.target.value as OuterCarcassFrontMode,
+                    })
+                  }
+                  className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                >
+                  <option value="naložená">Naložené čelo (ustoupený)</option>
+                  <option value="vložená">Vložené čelo (plná hloubka)</option>
+                </select>
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* Plinth details */}
         <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="font-semibold text-slate-800">
@@ -2384,6 +2585,25 @@ export function CarcassConfigForm({
                 className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
               />
             </div>
+
+            {cabinet.baseMode === 'boky-na-zem' && cabinet.plinth.includeRearPlinthRail && (
+              <div className="col-span-2">
+                <label className="block whitespace-nowrap text-slate-600" htmlFor="plinth-rear-recess">
+                  Odsazení zadního vlysu zezadu (mm)
+                </label>
+                <input
+                  id="plinth-rear-recess"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={cabinet.plinth.rearRecessMm ?? 50}
+                  onChange={(e) =>
+                    updatePlinth({ rearRecessMm: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                  className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 tabular-nums"
+                />
+              </div>
+            )}
 
             {cabinet.baseMode === 'nozky' && (
               <>
