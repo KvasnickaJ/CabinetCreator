@@ -8,12 +8,25 @@
     "part-08"
   ],
   "est_human_hours": 10,
-  "status": "pending",
-  "branch": null,
+  "status": "passed",
+  "branch": "feat/cabinet-configurator",
   "handover_ids": [],
-  "verified_cmd": null,
-  "updated_at": null,
-  "attempts": [],
+  "verified_cmd": "npm run fetch-textures && npm run typecheck && npm run lint && npm test && npm run build",
+  "updated_at": "2026-12-30T20:30:19Z",
+  "attempts": [
+    {
+      "attempt": 1,
+      "outcome": "passed",
+      "ai_credits": null,
+      "tokens_in": null,
+      "tokens_out": null,
+      "tokens_total": null,
+      "ai_minutes": null,
+      "human_minutes": null,
+      "note": "Offline Egger/Kronospan texture pipeline, 2-triangle affine 3D/2D/Set renderer, and MaterialPicker swatches implemented and verified",
+      "timestamp": "2026-12-30T20:30:19Z"
+    }
+  ],
   "totals": {
     "ai_credits": null,
     "tokens_in": null,
