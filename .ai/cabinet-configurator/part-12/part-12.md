@@ -11,7 +11,7 @@
 - **Subplan Path:** `None (flat)`
 - **Target Branch & Protected Default:** `feat/cabinet-configurator` (never auto-commit directly on `main`)
 - **Objective:** Embed a safe, local-first automated portal uploader and 1:1 order verifier directly inside `Zadání do truhlarske-prirezy.cz` (`OrderEntryTab`), backed by a local Playwright Chromium bridge (`scripts/portal-bridge.mjs` + dev-only `/__portal/*` Vite middleware) so Safari users can log in manually in a visible Chromium window, automatically enter all materials, panels, ABS edges, CNC operations, and hardware SKUs into a draft `Zakázka`, read back the saved portal state for strict 1:1 verification, and auto-check verified `Zadáno` items — without ever storing credentials or submitting/paying orders.
-- **Depends On:** `part-10`
+- **Depends On:** `part-14`
 - **Est. Human Hours (Assumed Hand Baseline):** `12`h
 - **Baked-In Repo Rules & Overrides:**
   - **Language Policy:** Code, filenames, scripts, tests, and commit messages strictly in English; all UI labels, Czech progress messages, diff reasons, and tooltips strictly in Czech matching `truhlarske-prirezy.cz`.
@@ -110,6 +110,10 @@
 2. When `parsePortalDilceListHtml`, `parsePortalCncListHtml`, `parsePortalFittingsCartHtml`, and `comparePortalOrderWithProject` process portal HTML responses, they shall detect exact 1:1 matches (`±0.1 mm`) as well as missing panels, dimension/edge/grain mismatches, missing/mismatched CNC rows, and hardware quantity differences, returning exact Czech diff messages and verified `OrderEntryProgress` keys.
 3. When running locally via `npm run dev`, the `/__portal/*` Vite middleware + `scripts/portal-bridge.mjs` shall launch a visible Playwright Chromium browser at `https://www.truhlarske-prirezy.cz/` for manual user login, upload all panels/ABS edges/CNC operations/hardware into a draft `Zakázka` without ever submitting the order, stream progress back to `PortalSyncPanel`, and run 1:1 read-back verification against the live portal order.
 4. When the user clicks **„Označit ověřené položky jako Zadáno“** after verification in `OrderEntryTab`, all verified panels, CNC operations, and hardware SKUs shall be marked `Zadáno` in `OrderEntryProgress` (persisted to `localStorage`); when `/__portal/status` is absent, `PortalSyncPanel` shall gracefully offer JSON payload export for CLI usage without errors.
+
+- **Prior WIP Context & Post-Amendment Updates (Preserved in Git `7a1c838`):**
+  - The core Part 12 implementation (`src/utils/portalSync.ts`, `src/utils/__tests__/portalSync.test.ts`, `scripts/portal-bridge.mjs`, `src/components/PortalSyncPanel.tsx`, `vite.config.ts`, `OrderEntryTab.tsx`, `App.tsx`, `package.json`, `package-lock.json`, `.gitignore`, and UI tests) was already implemented and saved in `wip(part-12)` (`7a1c838`) before pausing for upstream `part-13` (portal CNC `max × min` machine frame when `sirka < vyska`) and `part-14` (accurate portal pricing & labor BOM).
+  - After `part-13` and `part-14` pass, finalize Part 12 by: (a) adding `/moje-zakazky/<id>` URL parsing to `inspectPortalPageState` in `scripts/portal-bridge.mjs`, (b) verifying `buildPortalOrderPayload` and `comparePortalOrderWithProject` align 1:1 with `part-13`'s `cncLengthMm`/`cncWidthMm`/`cncOperations` on `sirka < vyska` panels (while keeping cut-list `lengthMm`→`sirka`, `widthMm`→`vyska`, and `edges` on `dilec-add.php`), (c) adding a `sirka < vyska` rotated-CNC test case to `src/utils/__tests__/portalSync.test.ts`, and (d) completing both Automated Fast Gate and live Human / Bench Gate on a dummy draft `Zakázka` confirming 100% 1:1 match, accurate hinge placement on wide doors, and realistic BOM total vs. live portal quote.
 
 ## Verification Gates
 - **Baseline Check (Before Edits):** `git status --short --branch && npm run typecheck && npm run lint && npm test`
