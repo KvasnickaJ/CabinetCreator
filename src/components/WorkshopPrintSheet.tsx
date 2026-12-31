@@ -184,29 +184,46 @@ export function WorkshopPrintSheet({ calculation }: WorkshopPrintSheetProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 tabular-nums">
-              {cabinets.map((cab) => (
-                <tr key={cab.cabinet.id}>
-                  <td className="border-r border-slate-200 px-2 py-1 font-semibold">
-                    {cab.cabinet.name}
-                  </td>
-                  <td className="border-r border-slate-200 px-2 py-1 text-right">
-                    {cab.quantity}
-                  </td>
-                  <td className="border-r border-slate-200 px-2 py-1">
-                    {cab.cabinet.widthMm} × {cab.cabinet.heightMm} × {cab.cabinet.depthMm} mm
-                  </td>
-                  <td className="border-r border-slate-200 px-2 py-1">
-                    {cab.carcassMaterial.name}
-                  </td>
-                  <td className="border-r border-slate-200 px-2 py-1">
-                    {cab.frontMaterial.name}
-                  </td>
-                  <td className="border-r border-slate-200 px-2 py-1">
-                    {cab.backMaterial.name}
-                  </td>
-                  <td className="px-2 py-1 text-right">{cab.panels.length}</td>
-                </tr>
-              ))}
+              {cabinets.map((cab) => {
+                const prefix = `${cab.cabinet.id}:`;
+                const overriddenPanels = cab.panels.filter((panel) => {
+                  const panelKey = panel.id.startsWith(prefix)
+                    ? panel.id.slice(prefix.length)
+                    : panel.id;
+                  return cab.cabinet.panelMaterialOverrides?.[panelKey] !== undefined;
+                });
+                return (
+                  <tr key={cab.cabinet.id}>
+                    <td className="border-r border-slate-200 px-2 py-1 font-semibold">
+                      <div>{cab.cabinet.name}</div>
+                      {overriddenPanels.length > 0 && (
+                        <div className="mt-0.5 text-[10px] font-normal text-slate-600">
+                          Vlastní materiál dílců ({overriddenPanels.length}):{' '}
+                          {overriddenPanels
+                            .map((p) => `${p.name} → ${p.materialName}`)
+                            .join(', ')}
+                        </div>
+                      )}
+                    </td>
+                    <td className="border-r border-slate-200 px-2 py-1 text-right">
+                      {cab.quantity}
+                    </td>
+                    <td className="border-r border-slate-200 px-2 py-1">
+                      {cab.cabinet.widthMm} × {cab.cabinet.heightMm} × {cab.cabinet.depthMm} mm
+                    </td>
+                    <td className="border-r border-slate-200 px-2 py-1">
+                      {cab.carcassMaterial.name}
+                    </td>
+                    <td className="border-r border-slate-200 px-2 py-1">
+                      {cab.frontMaterial.name}
+                    </td>
+                    <td className="border-r border-slate-200 px-2 py-1">
+                      {cab.backMaterial.name}
+                    </td>
+                    <td className="px-2 py-1 text-right">{cab.panels.length}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -228,7 +245,7 @@ export function WorkshopPrintSheet({ calculation }: WorkshopPrintSheetProps) {
                 </span>
                 <span className="text-[11px] font-normal text-slate-600">
                   Skupin: {group.items.length} · Kusů: {group.totalPieces}
-                  {bomMat ? ` · Čistá plocha: ${bomMat.netAreaM2.toFixed(2)} m²` : ''}
+                  {bomMat ? ` · Čistá plocha: ${formatNumberCz(bomMat.netAreaM2, 2)} m²` : ''}
                 </span>
               </div>
 
@@ -304,33 +321,39 @@ export function WorkshopPrintSheet({ calculation }: WorkshopPrintSheetProps) {
             {cncCards.map(({ item, panel, sources }) => (
               <article
                 key={item.signature}
-                className="print-avoid-break space-y-2 rounded border border-slate-400 p-2.5"
+                className={
+                  item.cncOperations.length <= 20
+                    ? 'print-avoid-break space-y-2 rounded border border-slate-400 p-2.5'
+                    : 'space-y-2 rounded border border-slate-400 p-2.5'
+                }
               >
-                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-1.5 text-xs">
-                  <div>
-                    <span className="font-bold text-slate-950">{item.name}</span>
-                    <span className="ml-2 text-slate-600">
-                      {item.materialName} (tl. {item.thicknessMm} mm)
-                    </span>
-                    {sources && (
-                      <span className="ml-2 text-[11px] text-slate-500">· {sources}</span>
-                    )}
+                <div className="print-avoid-break space-y-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-1.5 text-xs">
+                    <div>
+                      <span className="font-bold text-slate-950">{item.name}</span>
+                      <span className="ml-2 text-slate-600">
+                        {item.materialName} (tl. {item.thicknessMm} mm)
+                      </span>
+                      {sources && (
+                        <span className="ml-2 text-[11px] text-slate-500">· {sources}</span>
+                      )}
+                    </div>
+                    <div className="font-semibold tabular-nums text-slate-900">
+                      {item.lengthMm} × {item.widthMm} mm · {item.quantity} ks · ABS:{' '}
+                      {formatEdgesSummary(item.edges)}
+                    </div>
                   </div>
-                  <div className="font-semibold tabular-nums text-slate-900">
-                    {item.lengthMm} × {item.widthMm} mm · {item.quantity} ks · ABS:{' '}
-                    {formatEdgesSummary(item.edges)}
-                  </div>
-                </div>
 
-                {panel && (
-                  <CncPartViewerSvg
-                    panels={[panel]}
-                    selectedPanelId={panel.id}
-                    onSelectPanel={() => {}}
-                    validation={EMPTY_PRINT_VALIDATION}
-                    printMode
-                  />
-                )}
+                  {panel && (
+                    <CncPartViewerSvg
+                      panels={[panel]}
+                      selectedPanelId={panel.id}
+                      onSelectPanel={() => {}}
+                      validation={EMPTY_PRINT_VALIDATION}
+                      printMode
+                    />
+                  )}
+                </div>
 
                 <table className="print-table w-full border-collapse border border-slate-300 text-left text-[10px]">
                   <thead>

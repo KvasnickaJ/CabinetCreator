@@ -10,15 +10,15 @@ window.__AI_WORKFLOW_DATA__ = {
   "domain": "software",
   "est_budget_hours": 98,
   "prompt_for_telemetry": false,
-  "generated_at": "2026-12-30T21:57:37Z",
+  "generated_at": "2026-12-31T12:44:58Z",
   "summary": {
     "total_parts": 11,
-    "passed_parts": 10,
+    "passed_parts": 11,
     "awaiting_human_parts": 0,
     "total_est_human_hours": 98,
-    "passed_est_human_hours": 90,
+    "passed_est_human_hours": 98,
     "unplanned_reserved_hours": 0,
-    "progress_pct": 91.84,
+    "progress_pct": 100,
     "plan_state": "complete",
     "is_staged": false,
     "has_subplans": false,
@@ -431,11 +431,11 @@ window.__AI_WORKFLOW_DATA__ = {
         "part-11"
       ],
       "est_human_hours": 8,
-      "status": "pending",
+      "status": "passed",
       "branch": "feat/cabinet-configurator",
       "handover_ids": [],
-      "verified_cmd": null,
-      "updated_at": "2026-12-30T21:46:30Z",
+      "verified_cmd": "npm run typecheck && npm run lint && npm test && npm run build && human bench/review verified",
+      "updated_at": "2026-12-31T12:44:48Z",
       "attempts": [
         {
           "attempt": 1,
@@ -448,6 +448,18 @@ window.__AI_WORKFLOW_DATA__ = {
           "human_minutes": null,
           "note": "Visual check found carcass/front material coupling in App.tsx and missing per-panel material override support in upstream CabinetConfig/engine/inspector.",
           "timestamp": "2026-12-30T21:40:56Z"
+        },
+        {
+          "attempt": 2,
+          "outcome": "passed",
+          "ai_credits": null,
+          "tokens_in": null,
+          "tokens_out": null,
+          "tokens_total": null,
+          "ai_minutes": null,
+          "human_minutes": null,
+          "note": "Verified Stage 4 Zadáno tracking, polished WorkshopPrintSheet per-panel override summary and Czech formatting, expanded integration tests for CNC auto-reset and print sheet material overrides, and passed Automated Fast Gate + Human/Bench verification.",
+          "timestamp": "2026-12-31T12:44:48Z"
         }
       ],
       "totals": {

@@ -1373,7 +1373,7 @@ describe('Cabinet Configurator App UI', () => {
     expect(bokCheck.checked).toBe(true);
     expect(pudaCheck.checked).toBe(true);
 
-    // Expand CNC for Bok levý and tick first 2 CNC operations; verify 9-column copy format stays clean
+    // Expand CNC for Bok levý and Půda, tick CNC operations, and verify 9-column copy format stays clean
     const bokRow = bokCheck.closest('tr')!;
     fireEvent.click(within(bokRow).getByRole('button', { name: /CNC \(\d+\)/ }));
     const cncCheckboxes = within(orderSection).getAllByLabelText(/Zadáno CNC Bok levý #/i);
@@ -1381,6 +1381,13 @@ describe('Cabinet Configurator App UI', () => {
     fireEvent.click(cncCheckboxes[0]);
     fireEvent.click(cncCheckboxes[1]);
     expect(within(bokRow).getByText(/^2\/\d+ CNC$/)).toBeInTheDocument();
+
+    const pudaRow = pudaCheck.closest('tr')!;
+    fireEvent.click(within(pudaRow).getByRole('button', { name: /CNC \(\d+\)/ }));
+    const pudaCncCheckboxes = within(orderSection).getAllByLabelText(/Zadáno CNC Půda #/i);
+    expect(pudaCncCheckboxes.length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(pudaCncCheckboxes[0]);
+    expect(within(pudaRow).getByText(/^1\/\d+ CNC$/)).toBeInTheDocument();
 
     fireEvent.click(
       within(orderSection).getAllByRole('button', { name: 'Kopírovat všechny CNC řádky' })[0],
@@ -1422,7 +1429,7 @@ describe('Cabinet Configurator App UI', () => {
     // Verify JSON export/import round-trip & backward compatibility for legacy JSON without orderEntryProgress
     const savedState = loadWorkspaceState();
     expect(Object.keys(savedState.orderEntryProgress?.enteredPanels ?? {}).length).toBe(2);
-    expect(Object.keys(savedState.orderEntryProgress?.enteredCncOps ?? {}).length).toBe(2);
+    expect(Object.keys(savedState.orderEntryProgress?.enteredCncOps ?? {}).length).toBe(3);
     expect(savedState.orderEntryProgress?.enteredHardware.M0901956).toBe(true);
 
     const exportedJson = serializeProjectForExport(
@@ -1443,19 +1450,22 @@ describe('Cabinet Configurator App UI', () => {
       enteredHardware: {},
     });
 
-    // Modify cabinet width -> Půda changes signature & auto-resets to unchecked, while Bok levý stays checked!
+    // Modify cabinet width -> Půda (and its CNC ops) change signature & auto-reset to unchecked, while Bok levý stays checked!
     fireEvent.click(screen.getByRole('tab', { name: 'Konfigurátor a 2D / CNC náhled' }));
     fireEvent.change(screen.getByLabelText('Šířka (mm)'), { target: { value: '750' } });
 
     fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
     const afterResizeOrder = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
-    expect(
-      (within(afterResizeOrder).getByLabelText('Zadáno dílec Půda') as HTMLInputElement).checked,
-    ).toBe(false);
-    expect(
-      (within(afterResizeOrder).getByLabelText('Zadáno dílec Bok levý') as HTMLInputElement)
-        .checked,
-    ).toBe(true);
+    const afterResizePudaCheck = within(afterResizeOrder).getByLabelText(
+      'Zadáno dílec Půda',
+    ) as HTMLInputElement;
+    const afterResizeBokCheck = within(afterResizeOrder).getByLabelText(
+      'Zadáno dílec Bok levý',
+    ) as HTMLInputElement;
+    expect(afterResizePudaCheck.checked).toBe(false);
+    expect(afterResizeBokCheck.checked).toBe(true);
+    expect(within(afterResizePudaCheck.closest('tr')!).getByText(/^0\/\d+ CNC$/)).toBeInTheDocument();
+    expect(within(afterResizeBokCheck.closest('tr')!).getByText(/^2\/\d+ CNC$/)).toBeInTheDocument();
 
     // Enable "Skrýt zadané" in OrderEntryTab -> hides checked Bok levý, keeps Půda visible & accurate counter
     const hideOrderToggle = within(afterResizeOrder).getByLabelText('Skrýt zadané');
@@ -1528,9 +1538,19 @@ describe('Cabinet Configurator App UI', () => {
     fireEvent.change(screen.getByLabelText('Počet ks'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: '+ Přidat skříňku' }));
 
-    // Trigger Tisk dokumentace from header
+    // Trigger Tisk dokumentace from header, Order Entry tab, and Hardware BOM tab
     fireEvent.click(screen.getAllByRole('button', { name: 'Tisk dokumentace' })[0]);
     expect(printSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    const orderPrintTab = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+    fireEvent.click(within(orderPrintTab).getByRole('button', { name: 'Tisk dokumentace' }));
+    expect(printSpy).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
+    const bomPrintTab = screen.getByLabelText('Seznam kování a materiálový rozpis');
+    fireEvent.click(within(bomPrintTab).getByRole('button', { name: 'Tisk dokumentace' }));
+    expect(printSpy).toHaveBeenCalledTimes(3);
 
     // Interactive shell uses print:hidden and WorkshopPrintSheet uses hidden print:block
     const printSheet = screen.getByLabelText('Tisková dílenská dokumentace');
@@ -1614,7 +1634,7 @@ describe('Cabinet Configurator App UI', () => {
     expect(stateAfterCarcassChange.project.cabinets[0].carcassMaterialId).toBe(196);
     expect(stateAfterCarcassChange.project.cabinets[0].frontMaterialId).toBe(33);
 
-    // Tick Bok levý & Bok pravý as "Zadáno" in Order Entry so we can verify signature invalidation
+    // Tick Bok levý & Bok pravý (and 1 CNC op on each) as "Zadáno" in Order Entry so we can verify signature invalidation
     fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
     const orderInitial = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
     expect(
@@ -1623,8 +1643,14 @@ describe('Cabinet Configurator App UI', () => {
     expect(
       within(orderInitial).getByRole('heading', { name: /DTDL 18 Egger W960 SM Bílá/i }),
     ).toBeInTheDocument();
-    fireEvent.click(within(orderInitial).getByLabelText('Zadáno dílec Bok levý'));
-    fireEvent.click(within(orderInitial).getByLabelText('Zadáno dílec Bok pravý'));
+    const bokLevyInitialCheck = within(orderInitial).getByLabelText('Zadáno dílec Bok levý');
+    const bokPravyInitialCheck = within(orderInitial).getByLabelText('Zadáno dílec Bok pravý');
+    fireEvent.click(bokLevyInitialCheck);
+    fireEvent.click(bokPravyInitialCheck);
+    fireEvent.click(within(bokLevyInitialCheck.closest('tr')!).getByRole('button', { name: /CNC \(\d+\)/ }));
+    fireEvent.click(within(bokPravyInitialCheck.closest('tr')!).getByRole('button', { name: /CNC \(\d+\)/ }));
+    fireEvent.click(within(orderInitial).getAllByLabelText(/Zadáno CNC Bok levý #/i)[0]);
+    fireEvent.click(within(orderInitial).getAllByLabelText(/Zadáno CNC Bok pravý #/i)[0]);
 
     // Return to Configurator -> click Bok pravý in 3D view
     fireEvent.click(screen.getByRole('tab', { name: 'Konfigurátor a 2D / CNC náhled' }));
@@ -1721,18 +1747,54 @@ describe('Cabinet Configurator App UI', () => {
     expect(leftDoor2D).toHaveAttribute('data-panel-material-id', '196');
     expect(rightDoor2D).toHaveAttribute('data-panel-material-id', '33');
 
-    // Order Entry splits U708 into its own material section and auto-invalidates "Zadáno" on Bok pravý only
+    // Order Entry splits U708 into its own material section and auto-invalidates "Zadáno" (panel + CNC ops) on Bok pravý only
     fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
     const orderAfter = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
     expect(
       within(orderAfter).getByRole('heading', { name: /DTDL 18 Egger U708 ST9 Světle šedá/i }),
     ).toBeInTheDocument();
+    const bokPravyAfterCheck = within(orderAfter).getByLabelText(
+      'Zadáno dílec Bok pravý',
+    ) as HTMLInputElement;
+    const bokLevyAfterCheck = within(orderAfter).getByLabelText(
+      'Zadáno dílec Bok levý',
+    ) as HTMLInputElement;
+    expect(bokPravyAfterCheck.checked).toBe(false);
+    expect(bokLevyAfterCheck.checked).toBe(true);
+    expect(within(bokPravyAfterCheck.closest('tr')!).getByText(/^0\/\d+ CNC$/)).toBeInTheDocument();
+    expect(within(bokLevyAfterCheck.closest('tr')!).getByText(/^1\/\d+ CNC$/)).toBeInTheDocument();
+    fireEvent.click(
+      within(bokPravyAfterCheck.closest('tr')!).getByRole('button', { name: /CNC \(\d+\)/ }),
+    );
+    fireEvent.click(
+      within(bokLevyAfterCheck.closest('tr')!).getByRole('button', { name: /CNC \(\d+\)/ }),
+    );
     expect(
-      (within(orderAfter).getByLabelText('Zadáno dílec Bok pravý') as HTMLInputElement).checked,
+      (within(orderAfter).getAllByLabelText(/Zadáno CNC Bok pravý #/i)[0] as HTMLInputElement)
+        .checked,
     ).toBe(false);
     expect(
-      (within(orderAfter).getByLabelText('Zadáno dílec Bok levý') as HTMLInputElement).checked,
+      (within(orderAfter).getAllByLabelText(/Zadáno CNC Bok levý #/i)[0] as HTMLInputElement)
+        .checked,
     ).toBe(true);
+
+    // WorkshopPrintSheet reflects decoupled carcass/front materials and per-panel overrides across all sections
+    const printSheet = screen.getByLabelText('Tisková dílenská dokumentace');
+    expect(
+      within(printSheet).getByText(
+        /Vlastní materiál dílců \(2\): Bok pravý → DTDL 18 Egger U708 ST9 Světle šedá, Dvířka levá → DTDL 18 Egger H1145 ST10 Dub Bardolino/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(printSheet).getAllByText(/DTDL 18 Egger U708 ST9 Světle šedá \(tl\. 18 mm\)/i)
+        .length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      within(printSheet).getAllByText(/DTDL 18 Egger W960 SM Bílá \(tl\. 18 mm\)/i).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      within(printSheet).getAllByText(/DTDL 18 Egger U708 ST9 Světle šedá/i).length,
+    ).toBeGreaterThanOrEqual(3);
 
     // Hardware BOM lists all 3 18 mm board materials (H1145, W960, U708)
     fireEvent.click(screen.getByRole('tab', { name: 'Seznam kování' }));
