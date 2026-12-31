@@ -1,6 +1,13 @@
 import { Fragment, useMemo, useState } from 'react';
 import type { MergedCutListItem, ProjectCalculationResult } from '../engine';
-import { CNC_TABLE_HEADERS, type EdgeBandingThicknessMm } from '../types/cabinet';
+import {
+  CNC_TABLE_HEADERS,
+  type EdgeBandingThicknessMm,
+  type HardwareItem,
+  type MaterialItem,
+  type Project,
+} from '../types/cabinet';
+import { PortalSyncPanel } from './PortalSyncPanel';
 import {
   copyTextToClipboard,
   formatCncCell,
@@ -20,10 +27,14 @@ import {
 } from '../utils/storage';
 
 interface OrderEntryTabProps {
+  project?: Project;
   calculation: ProjectCalculationResult;
+  materials?: MaterialItem[];
+  hardwareCatalog?: HardwareItem[];
   progress?: OrderEntryProgress;
   onTogglePanelEntered?: (panelSignature: string) => void;
   onToggleCncOpEntered?: (cncOpKey: string) => void;
+  onApplyVerifiedProgress?: (verified: OrderEntryProgress) => void;
   onResetOrderEntryProgress?: () => void;
   onPrintDocumentation?: () => void;
   onInspectPanel?: (cabinetId: string, panelId: string) => void;
@@ -43,10 +54,14 @@ function formatGrainText(grain: MergedCutListItem['grainOrientation']): string {
 }
 
 export function OrderEntryTab({
+  project,
   calculation,
+  materials,
+  hardwareCatalog,
   progress,
   onTogglePanelEntered,
   onToggleCncOpEntered,
+  onApplyVerifiedProgress,
   onResetOrderEntryProgress,
   onPrintDocumentation,
   onInspectPanel,
@@ -152,6 +167,14 @@ export function OrderEntryTab({
       className="space-y-4"
       aria-label="Zadání do truhlarske-prirezy.cz"
     >
+      <PortalSyncPanel
+        project={project ?? calculation.project}
+        calculation={calculation}
+        materials={materials}
+        hardwareCatalog={hardwareCatalog}
+        onApplyVerifiedProgress={onApplyVerifiedProgress}
+      />
+
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

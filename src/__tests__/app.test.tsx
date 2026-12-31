@@ -1,9 +1,10 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import {
   addShelfToZone,
+  calculateProject,
   createDefaultFourSideOverlay,
   createDefaultZoneDoorConfig,
   createDefaultZoneDrawersConfig,
@@ -13,6 +14,7 @@ import {
   updateDividerJointOverride,
   updateZoneSystem32,
 } from '../engine';
+import { buildPortalOrderPayload } from '../utils/portalSync';
 import {
   createDefaultProject,
   loadWorkspaceState,
@@ -1819,5 +1821,232 @@ describe('Cabinet Configurator App UI', () => {
     expect(
       loadWorkspaceState().project.cabinets[0].panelMaterialOverrides?.['bok-pravy'],
     ).toBeUndefined();
+  });
+
+  it('detects local portal bridge, streams upload + 1:1 verification diffs, and applies verified Zadáno items to OrderEntryProgress', async () => {
+    const defaultWorkspace = loadWorkspaceState();
+    const expectedCalc = calculateProject(defaultWorkspace.project);
+    const expectedPayload = buildPortalOrderPayload(defaultWorkspace.project, expectedCalc);
+
+    // Build mock portal read-back HTML where all panels except the last match 1:1, and all hardware matches
+    const matchedPanels = expectedPayload.panels.slice(0, -1);
+    const dilceHtml = matchedPanels
+      .map(
+        (panel, idx) => `
+          <form id="dilec-${9000 + idx}">
+            <input type="hidden" name="idDilec" value="${9000 + idx}" />
+            <input type="hidden" name="hlavni-material" value="${panel.materialId}" />
+            <input type="text" name="nazevDilce" value="${panel.name}" />
+            <input type="text" name="sirka" value="${panel.sirka}" />
+            <input type="text" name="vyska" value="${panel.vyska}" />
+            <input type="text" name="pocet" value="${panel.pocet}" />
+            <select name="letaDekoru">
+              <option value="1"${panel.letaDekoru === '1' ? ' selected="selected"' : ''}>Po délce</option>
+              <option value="2"${panel.letaDekoru === '2' ? ' selected="selected"' : ''}>Libovolně</option>
+            </select>
+            <input type="hidden" name="hrana-spodni" value="${panel.edges.hrana1Mm > 0 ? '1' : '0'}" />
+            <input type="hidden" name="hrana-prava" value="${panel.edges.hrana2Mm > 0 ? '2' : '0'}" />
+            <input type="hidden" name="hrana-horni" value="${panel.edges.hrana3Mm > 0 ? '3' : '0'}" />
+            <input type="hidden" name="hrana-leva" value="${panel.edges.hrana4Mm > 0 ? '4' : '0'}" />
+            <div class="rowHrana-1 spodni">ABS ${panel.edges.hrana1Mm}x22</div>
+            <div class="rowHrana-2 prava">ABS ${panel.edges.hrana2Mm}x22</div>
+            <div class="rowHrana-3 horni">ABS ${panel.edges.hrana3Mm}x22</div>
+            <div class="rowHrana-4 leva">ABS ${panel.edges.hrana4Mm}x22</div>
+          </form>
+        `,
+      )
+      .join('\n');
+
+    const cncHtmlByPanelId: Record<string, string> = {};
+    matchedPanels.forEach((panel, idx) => {
+      cncHtmlByPanelId[String(9000 + idx)] = panel.cncOperations
+        .map(
+          (op) => `
+            <div class="prgItem">
+              <div class="side">${op.plocha}</div>
+              <div class="type">${op.portalType}</div>
+              <div class="prumer">${op.prumerMm !== null ? `${op.prumerMm} mm` : '-'}</div>
+              <div class="x">${op.xMm} mm</div>
+              <div class="y">${op.yMm} mm</div>
+              <div class="z">${op.zMm !== null ? `${op.zMm} mm` : '0'}</div>
+              <div class="sirka">${op.sirkaMm !== null ? `${op.sirkaMm} mm` : '0'}</div>
+              <div class="delka">${op.delkaMm !== null ? `${op.delkaMm} mm` : '0'}</div>
+              <div class="hrana">${op.hrana ?? '0'}</div>
+            </div>
+          `,
+        )
+        .join('\n');
+    });
+
+    const fittingsCartHtml = expectedPayload.hardware
+      .map(
+        (hw) => `
+          <div class="cartItem">
+            <span class="code">${hw.code}</span>
+            <span class="name">${hw.name}</span>
+            <span class="ammount">${hw.quantity} ks</span>
+          </div>
+        `,
+      )
+      .join('\n');
+
+    const ndjsonLines = [
+      JSON.stringify({
+        type: 'progress',
+        percent: 50,
+        level: 'info',
+        message: 'Přidán dílec Bok levý (ID #9000).',
+      }),
+      JSON.stringify({
+        type: 'complete',
+        idZakazka: '77701',
+        orderName: expectedPayload.orderName,
+        warnings: [],
+        readBack: {
+          idZakazka: '77701',
+          orderName: expectedPayload.orderName,
+          dilceHtml,
+          cncHtmlByPanelId,
+          fittingsCartHtml,
+        },
+      }),
+    ].join('\n');
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/__portal/status')) {
+        return new Response(
+          JSON.stringify({
+            available: true,
+            browserOpen: true,
+            onPortal: true,
+            loggedIn: true,
+            url: 'https://www.truhlarske-prirezy.cz/zakazka/?id=77701',
+            openOrderId: '77701',
+            openOrderName: expectedPayload.orderName,
+            busy: false,
+            activeOperation: 'idle',
+            lastError: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/__portal/upload')) {
+        return new Response(ndjsonLines, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson' },
+        });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+
+      const portalCard = screen.getByLabelText('Automatický přenos na truhlarske-prirezy.cz');
+      await waitFor(() => {
+        expect(within(portalCard).getByTestId('portal-bridge-status-badge')).toHaveTextContent(
+          'Přihlášeno · Zakázka #77701',
+        );
+      });
+
+      // Expand panel and trigger upload -> streams progress and renders 1:1 verification diff
+      fireEvent.click(within(portalCard).getByRole('button', { name: 'Rozbalit přenos' }));
+      fireEvent.click(
+        within(portalCard).getByRole('button', { name: '2. Nahrát zakázku na portál' }),
+      );
+
+      const verifBox = await within(portalCard).findByTestId('portal-verification-result');
+      expect(verifBox).toHaveTextContent('Nalezeno rozdílů oproti portálu: 1');
+      expect(verifBox).toHaveTextContent(
+        `Chybějící dílec na portálu: „${expectedPayload.panels[expectedPayload.panels.length - 1].name}“`,
+      );
+
+      // Apply verified items to OrderEntryProgress -> checks matched panels, CNC ops, and hardware
+      fireEvent.click(
+        within(verifBox).getByRole('button', { name: 'Označit ověřené položky jako Zadáno' }),
+      );
+      expect(verifBox).toHaveTextContent(
+        `Označeno jako Zadáno: ${matchedPanels.length} dílců`,
+      );
+
+      const orderSection = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+      expect(
+        (within(orderSection).getByLabelText(`Zadáno dílec ${matchedPanels[0].name}`) as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+      expect(
+        (
+          within(orderSection).getByLabelText(
+            `Zadáno dílec ${expectedPayload.panels[expectedPayload.panels.length - 1].name}`,
+          ) as HTMLInputElement
+        ).checked,
+      ).toBe(false);
+
+      // Persisted into localStorage (including hardware SKUs)
+      const persisted = loadWorkspaceState();
+      expect(Object.keys(persisted.orderEntryProgress?.enteredPanels ?? {}).length).toBe(
+        matchedPanels.length,
+      );
+      expect(persisted.orderEntryProgress?.enteredHardware.M0901956).toBe(true);
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('gracefully falls back to JSON bundle export in static mode when /__portal/status is unavailable', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('Not Found', { status: 404 }));
+    const originalCreateObjectUrl = URL.createObjectURL;
+    const originalRevokeObjectUrl = URL.revokeObjectURL;
+    const createObjectUrlMock = vi.fn().mockReturnValue('blob:mock-portal');
+    const revokeObjectUrlMock = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: createObjectUrlMock,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: revokeObjectUrlMock,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+
+      const portalCard = screen.getByLabelText('Automatický přenos na truhlarske-prirezy.cz');
+      await waitFor(() => {
+        expect(within(portalCard).getByTestId('portal-bridge-status-badge')).toHaveTextContent(
+          'Statický režim (export JSON)',
+        );
+      });
+
+      fireEvent.click(within(portalCard).getByRole('button', { name: 'Rozbalit přenos' }));
+      expect(within(portalCard).getByText(/npm run portal-upload/i)).toBeInTheDocument();
+
+      const exportButtons = within(portalCard).getAllByRole('button', {
+        name: 'Exportovat balíček (.json) pro portál',
+      });
+      fireEvent.click(exportButtons[0]);
+      expect(createObjectUrlMock).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlMock).toHaveBeenCalledWith('blob:mock-portal');
+      expect(within(portalCard).getByRole('status')).toHaveTextContent(/Exportován balíček/i);
+    } finally {
+      fetchMock.mockRestore();
+      Object.defineProperty(URL, 'createObjectURL', {
+        value: originalCreateObjectUrl,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        value: originalRevokeObjectUrl,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });

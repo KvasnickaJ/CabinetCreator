@@ -4,6 +4,8 @@
 Thumbs.db
 AI_WORKFLOW.md
 katalog.har
+*.har
+.portal-profile/
 materials.html
 node_modules/
 dist/

@@ -30,6 +30,7 @@ import {
   duplicateCabinet,
   ensureCabinetPlacements,
   loadWorkspaceState,
+  type OrderEntryProgress,
   parseImportedProjectJson,
   saveWorkspaceState,
   serializeProjectForExport,
@@ -277,6 +278,20 @@ export default function App() {
         orderEntryProgress: {
           ...current,
           enteredHardware: {},
+        },
+      };
+    });
+  };
+
+  const handleApplyVerifiedProgress = (verified: OrderEntryProgress) => {
+    setWorkspace((prev) => {
+      const current = prev.orderEntryProgress ?? createEmptyOrderEntryProgress();
+      return {
+        ...prev,
+        orderEntryProgress: {
+          enteredPanels: { ...current.enteredPanels, ...verified.enteredPanels },
+          enteredCncOps: { ...current.enteredCncOps, ...verified.enteredCncOps },
+          enteredHardware: { ...current.enteredHardware, ...verified.enteredHardware },
         },
       };
     });
@@ -918,10 +933,14 @@ export default function App() {
               compact
             />
             <OrderEntryTab
+              project={effectiveProject}
               calculation={calculation}
+              materials={materials}
+              hardwareCatalog={hardwareCatalog}
               progress={orderEntryProgress}
               onTogglePanelEntered={handleTogglePanelEntered}
               onToggleCncOpEntered={handleToggleCncOpEntered}
+              onApplyVerifiedProgress={handleApplyVerifiedProgress}
               onResetOrderEntryProgress={handleResetOrderEntryProgress}
               onPrintDocumentation={handlePrintDocumentation}
               onInspectPanel={(cabId, panelId) => {
