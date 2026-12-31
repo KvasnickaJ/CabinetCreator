@@ -9,6 +9,7 @@ import {
   getMaterialTextureEntry,
   getMaterialTexturesManifest,
   getSwatchFallbackSpec,
+  resolveTextureAssetUrl,
   TEX_SPACE_SIZE,
 } from '../materialTextures';
 
@@ -233,5 +234,39 @@ describe('materialTextures manifest & affine math', () => {
     expect(getDirectionalFaceShade('z', 1).factor).toBeGreaterThan(
       getDirectionalFaceShade('x', -1).factor,
     );
+  });
+
+  it('resolves texture and surface URLs against root "/" and subfolder "/demos/cabinets/" base URLs', () => {
+    expect(resolveTextureAssetUrl(null, '/demos/cabinets/')).toBeNull();
+    expect(resolveTextureAssetUrl('/textures/decors/kronospan-0171.jpg', '/')).toBe(
+      '/textures/decors/kronospan-0171.jpg',
+    );
+    expect(resolveTextureAssetUrl('/textures/decors/kronospan-0171.jpg', '/demos/cabinets/')).toBe(
+      '/demos/cabinets/textures/decors/kronospan-0171.jpg',
+    );
+    expect(resolveTextureAssetUrl('/textures/surfaces/kronospan-mg.jpg', '/demos/cabinets')).toBe(
+      '/demos/cabinets/textures/surfaces/kronospan-mg.jpg',
+    );
+
+    const manifest = getMaterialTexturesManifest();
+    const texturedMat = CATALOG.find((m) => {
+      const e = manifest.materials[String(m.id)];
+      return Boolean(e?.texturePath && e?.surfacePath);
+    });
+    expect(texturedMat).toBeDefined();
+
+    if (texturedMat) {
+      const rootEntry = getMaterialTextureEntry(texturedMat, '/');
+      expect(rootEntry.texturePath).toMatch(/^\/textures\/decors\/.+\.jpg$/);
+      expect(rootEntry.surfacePath).toMatch(/^\/textures\/surfaces\/.+\.jpg$/);
+
+      const defaultEntry = getMaterialTextureEntry(texturedMat);
+      expect(defaultEntry.texturePath).toBe(rootEntry.texturePath);
+      expect(defaultEntry.surfacePath).toBe(rootEntry.surfacePath);
+
+      const subEntry = getMaterialTextureEntry(texturedMat, '/demos/cabinets/');
+      expect(subEntry.texturePath).toBe(`/demos/cabinets${rootEntry.texturePath}`);
+      expect(subEntry.surfacePath).toBe(`/demos/cabinets${rootEntry.surfacePath}`);
+    }
   });
 });

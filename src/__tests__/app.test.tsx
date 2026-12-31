@@ -2118,4 +2118,14 @@ describe('Cabinet Configurator App UI', () => {
       'CNC otočeno o 90°: 1908 × 470.5 mm',
     );
   });
+
+  it('renders author copyright, builds.cz link, and MIT license notice in the footer', () => {
+    render(<App />);
+    const footer = screen.getByRole('contentinfo');
+    expect(footer).toHaveTextContent('© 2026 Jaroslav Kvasnička');
+    const link = within(footer).getByRole('link', { name: 'builds.cz' });
+    expect(link).toHaveAttribute('href', 'https://builds.cz');
+    expect(footer).toHaveTextContent(/licence MIT/i);
+    expect(footer).toHaveTextContent(/s uvedením autora/i);
+  });
 });

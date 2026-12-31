@@ -331,11 +331,41 @@ export function buildFallbackMaterialTextureEntry(material: MaterialItem): Mater
 }
 
 /**
+ * Resolves a manifest-relative texture asset path against Vite's `BASE_URL`
+ * so subfolder builds (e.g. `/demos/cabinets/`) load swatches and surfaces cleanly.
+ */
+export function resolveTextureAssetUrl(
+  assetPath: string | null,
+  baseUrl: string = import.meta.env.BASE_URL,
+): string | null {
+  if (!assetPath) return null;
+  if (/^(https?:|data:|blob:)/i.test(assetPath)) return assetPath;
+  const effectiveBase = baseUrl.trim() || '/';
+  const normalizedBase = effectiveBase.endsWith('/') ? effectiveBase : `${effectiveBase}/`;
+  const trimmedPath = assetPath.replace(/^\/+/, '');
+  return `${normalizedBase}${trimmedPath}`;
+}
+
+/**
  * Looks up texture & finish metadata for a `MaterialItem`, falling back gracefully if absent.
  */
-export function getMaterialTextureEntry(material: MaterialItem): MaterialTextureEntry {
+export function getMaterialTextureEntry(
+  material: MaterialItem,
+  baseUrl: string = import.meta.env.BASE_URL,
+): MaterialTextureEntry {
   const found = MANIFEST.materials[String(material.id)];
-  if (found) return found;
+  if (found) {
+    const texturePath = resolveTextureAssetUrl(found.texturePath, baseUrl);
+    const surfacePath = resolveTextureAssetUrl(found.surfacePath, baseUrl);
+    if (texturePath === found.texturePath && surfacePath === found.surfacePath) {
+      return found;
+    }
+    return {
+      ...found,
+      texturePath,
+      surfacePath,
+    };
+  }
   return buildFallbackMaterialTextureEntry(material);
 }
 

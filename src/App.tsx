@@ -966,6 +966,26 @@ export default function App() {
         )}
       </main>
 
+      <footer className="shrink-0 border-t border-slate-200 bg-white px-3 py-1 text-[11px] text-slate-500 sm:px-4">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
+          <span>
+            © 2026 Jaroslav Kvasnička ·{' '}
+            <a
+              href="https://builds.cz"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-emerald-700 hover:underline"
+            >
+              builds.cz
+            </a>
+          </span>
+          <span title="Otevřená licence MIT: volné užití, úpravy a šíření pouze při zachování uvedení autora (Jaroslav Kvasnička) a textu licence.">
+            Open-source <strong className="font-semibold text-slate-700">licence MIT</strong> —
+            volné užití a úpravy s uvedením autora
+          </span>
+        </div>
+      </footer>
+
       <MaterialPicker
         key={
           materialPickerTarget === null
