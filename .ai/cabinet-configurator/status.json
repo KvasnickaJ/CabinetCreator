@@ -7,7 +7,7 @@
   "domain": "software",
   "est_budget_hours": 110,
   "prompt_for_telemetry": false,
-  "generated_at": "2026-12-31T13:22:45Z",
+  "generated_at": "2026-12-31T14:15:10Z",
   "summary": {
     "total_parts": 12,
     "passed_parts": 11,
@@ -520,12 +520,25 @@
         "part-10"
       ],
       "est_human_hours": 12,
-      "status": "pending",
-      "branch": null,
+      "status": "needs_amendment",
+      "branch": "feat/cabinet-configurator",
       "handover_ids": [],
       "verified_cmd": null,
-      "updated_at": null,
-      "attempts": [],
+      "updated_at": "2026-12-31T14:14:52Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "needs_amendment",
+          "ai_credits": null,
+          "tokens_in": null,
+          "tokens_out": null,
+          "tokens_total": null,
+          "ai_minutes": null,
+          "human_minutes": null,
+          "note": "Automated Fast Gate passed (11 files, 81 tests); live portal bench test (#53778) discovered upstream src/engine/ CNC short-X rotation bug (portal rotates sirka < vyska to max x min) and portal pricing/labor model gaps.",
+          "timestamp": "2026-12-31T14:14:52Z"
+        }
+      ],
       "totals": {
         "ai_credits": null,
         "tokens_in": null,
