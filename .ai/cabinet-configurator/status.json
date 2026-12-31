@@ -5,17 +5,17 @@
   "plan_kind": "flat",
   "plan_state": "complete",
   "domain": "software",
-  "est_budget_hours": 98,
+  "est_budget_hours": 110,
   "prompt_for_telemetry": false,
-  "generated_at": "2026-12-31T12:44:58Z",
+  "generated_at": "2026-12-31T13:22:45Z",
   "summary": {
-    "total_parts": 11,
+    "total_parts": 12,
     "passed_parts": 11,
     "awaiting_human_parts": 0,
-    "total_est_human_hours": 98,
+    "total_est_human_hours": 110,
     "passed_est_human_hours": 98,
     "unplanned_reserved_hours": 0,
-    "progress_pct": 100,
+    "progress_pct": 89.09,
     "plan_state": "complete",
     "is_staged": false,
     "has_subplans": false,
@@ -509,6 +509,33 @@
       },
       "subplan": null,
       "qualified_id": "part-11"
+    },
+    "part-12": {
+      "schema_version": 2,
+      "part_id": "part-12",
+      "title": "Embedded truhlarske-prirezy.cz Auto-Upload & 1:1 Verification Bridge",
+      "tier": "Heavy",
+      "effort": "Max",
+      "depends_on": [
+        "part-10"
+      ],
+      "est_human_hours": 12,
+      "status": "pending",
+      "branch": null,
+      "handover_ids": [],
+      "verified_cmd": null,
+      "updated_at": null,
+      "attempts": [],
+      "totals": {
+        "ai_credits": null,
+        "tokens_in": null,
+        "tokens_out": null,
+        "tokens_total": null,
+        "ai_minutes": null,
+        "human_minutes": null
+      },
+      "subplan": null,
+      "qualified_id": "part-12"
     }
   }
 }
