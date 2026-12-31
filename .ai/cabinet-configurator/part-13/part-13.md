@@ -10,11 +10,15 @@
 - **Project Slug:** `cabinet-configurator`
 - **Subplan Path:** `None (flat)`
 - **Target Branch & Protected Default:** `feat/cabinet-configurator` (never auto-commit directly on `main`)
-- **Objective:** Fix the CNC short-X rotation bug discovered on live `truhlarske-prirezy.cz` order `#53778`: keep cut-list dimensions (`lengthMm` = `Délka` / portal `sirka`, `widthMm` = `Šířka` / portal `vyska`, `grainOrientation`, `edges`) faithful to the selected grain orientation, while projecting, validating, rendering, and exporting ALL CNC operations (`Plocha`, `X`, `Y`, `Z`, `Hrana`, `X+`/`Y+`) in `truhlarske-prirezy.cz`'s mandatory `max(sirka, vyska) × min(sirka, vyska)` CNC machine coordinate frame whenever `lengthMm < widthMm`.
+- **Objective:** Fix the CNC short-X rotation bug and solid-color grain default discovered on live `truhlarske-prirezy.cz` order `#53778`: (1) automatically default solid-color / non-directional materials (`material.defaultGrainDirection === 'libovolne'`, e.g., `W960 SM Bílá`, `U708 ST9 Světle šedá`) to `grainOrientation = 'libovolne'` (`letaDekoru = '2'` `Libovolně` on the portal, unless explicitly overridden per panel), and (2) keep fixed-grain cut-list dimensions (`lengthMm` = `Délka` / portal `sirka`, `widthMm` = `Šířka` / portal `vyska`, `grainOrientation`, `edges`) faithful to the selected grain orientation, while projecting, validating, rendering, and exporting ALL CNC operations (`Plocha`, `X`, `Y`, `Z`, `Hrana`, `X+`/`Y+`) in `truhlarske-prirezy.cz`'s mandatory `max(sirka, vyska) × min(sirka, vyska)` CNC machine coordinate frame whenever `lengthMm < widthMm`.
 - **Depends On:** `part-10`
 - **Est. Human Hours (Assumed Hand Baseline):** `8`h
 - **Baked-In Repo Rules & Overrides:**
   - **Language Policy:** Code, filenames, tests, and commit messages strictly in English; all UI labels, Czech CNC notices, tooltips, and validation messages strictly in Czech matching `truhlarske-prirezy.cz`.
+  - **Solid-Color / Non-Directional Material Grain Default (`Libovolně`):**
+    - In `src/engine/carcass.ts`, `src/engine/interior.ts`, and `src/engine/fronts.ts`, when a panel has **no explicit per-panel or per-role grain override** (`panelKeyGrainOverrides` / `panelGrainOverrides`) and its resolved material has `material.defaultGrainDirection === 'libovolne'` (all 264 solid-color / uni / non-directional decors such as `W960 SM Bílá`, `U708 ST9 Světle šedá`, `HDF 3 Bílá`), default `effectiveOrientation = 'libovolne'` regardless of `cabinet.grainOrientation`!
+    - This ensures solid-color panels automatically use `grainOrientation: 'libovolne'` → `letaDekoru = '2'` (`Libovolně`) on `truhlarske-prirezy.cz` (better sheet nesting & lower waste) and auto-orient `lengthMm >= widthMm` via `shouldRotateForLibovolne`, while explicit per-panel/role overrides still take precedence if a user intentionally forces `'svisle'`/`'vodorovne'`.
+    - Directional wood/pattern decors (`material.defaultGrainDirection === 'po-delce'`, e.g., `H1145 Dub Bardolino`) continue to obey `cabinet.grainOrientation` (`svisle`/`vodorovne`/`libovolne`).
   - **STEP 1 MANDATORY EMPIRICAL VERIFICATION (Before Coding Rotation Direction):**
     - On `truhlarske-prirezy.cz`, when `sirka < vyska` (e.g., `sirka = 470.5`, `vyska = 1908.0`, `letaDekoru = 1`), `cnc.php` always opens with `X = 1908` (`max`) and `Y = 470.5` (`min`).
     - Confirm the **exact** 90° rotation direction (`CW` vs. `CCW`) that `truhlarske-prirezy.cz` applies to `Hrana 1..4` (`hrana-spodni`, `hrana-prava`, `hrana-horni`, `hrana-leva`) and `(X, Y)` when `sirka < vyska`!
@@ -53,16 +57,17 @@
   - `src/components/CabinetPreview2D.tsx` (project visible CNC/System-32 markers using `panel.cncFrame3D` and `panel.cncWidthMm`)
   - `src/components/OrderEntryTab.tsx` (show compact Czech `CNC otočeno o 90°` note on expanded CNC tables where `cncRotated90 === true`)
   - `src/components/WorkshopPrintSheet.tsx` (show `CNC otočeno o 90°` note on rotated CNC workshop cards)
-  - `src/__tests__/app.test.tsx` (verify wide fixed-grain door renders rotated `max × min` CNC frame badge in `CncPartViewerSvg` / `OrderEntryTab`)
+  - `src/engine/__tests__/carcass.test.ts` (update only if any assertion previously expected fixed grain on a `defaultGrainDirection === 'libovolne'` solid-color material)
+  - `src/engine/__tests__/cnc-alignment.test.ts` (update `operationToWorld3D` calls to pass `panel.cncFrame3D` / `cncWidthMm` and adjust any solid-color grain assumption if needed)
+  - `src/engine/__tests__/fronts.test.ts` (update `operationToWorld3D` calls to pass `panel.cncFrame3D` / `cncWidthMm` and adjust solid-color `U708`/`W960` grain expectations where `defaultGrainDirection === 'libovolne'` now defaults to `'libovolne'`)
+  - `src/engine/__tests__/framing.test.ts` (update `operationToWorld3D` calls if needed for `cncFrame3D`)
+  - `src/__tests__/app.test.tsx` (verify wide fixed-grain door renders rotated `max × min` CNC frame badge in `CncPartViewerSvg` / `OrderEntryTab`, and solid-color panels default to `Libovolně`)
 - **Read-Only Reference Files:**
   - `src/types/cabinet.ts`
   - `src/data/hardwareProfiles.ts`
   - `src/data/materials.json`
   - `src/data/hardware.json`
-  - `src/engine/__tests__/cnc-alignment.test.ts`
-  - `src/engine/__tests__/fronts.test.ts`
   - `src/engine/__tests__/interior.test.ts`
-  - `src/engine/__tests__/framing.test.ts`
   - `scripts/portal-bridge.mjs`
   - `package.json`
   - `tsconfig.json`
@@ -79,6 +84,7 @@
 2. When `operationToWorld3D` projects any CNC operation from `panel.cncFrame3D` back into 3D cabinet space on a `cncRotated90 === true` panel (hinge cups, handles, edge dowels, cam locks, back grooves), it shall align to `0.0 mm` with its mating carcass/divider hole and pass `validateCabinet` with zero bounds/collision errors.
 3. When `panel.lengthMm >= panel.widthMm`, `panel.cncRotated90` shall be `false` and all CNC coordinates, edges, and mating pairs shall remain 100% identical to prior tests.
 4. When viewing a `cncRotated90 === true` panel in `CncPartViewerSvg`, `OrderEntryTab`, or `WorkshopPrintSheet`, the drawing shall render in `cncLengthMm × cncWidthMm` with `cncEdges` and display a clear Czech `CNC otočeno o 90°` notice distinguishing cut dimensions from CNC machine coordinates.
+5. When a panel uses a solid-color / non-directional material (`material.defaultGrainDirection === 'libovolne'`, e.g., `DTDL 18 Egger W960 SM Bílá`, `U708 ST9 Světle šedá`) without an explicit per-panel grain override, its effective `grainOrientation` shall automatically be `'libovolne'` (exporting `letaDekoru = '2'` `Libovolně` to `truhlarske-prirezy.cz`), while directional wood decors (`'po-delce'`) continue to follow `cabinet.grainOrientation`.
 
 ## Verification Gates
 - **Baseline Check (Before Edits):** `git status --short --branch && npm run typecheck && npm run lint && npm test`
