@@ -66,6 +66,16 @@ export interface CalculatedPanel {
   quantity: number;
   /** Orthonormal 3D basis in cabinet world space [0..W] × [0..H] × [0..D] */
   frame3D: PanelFrame3D;
+  /** CNC machine X dimension in mm (`Math.max(lengthMm, widthMm)` matching truhlarske-prirezy.cz cnc.php) */
+  cncLengthMm: number;
+  /** CNC machine Y dimension in mm (`Math.min(lengthMm, widthMm)` matching truhlarske-prirezy.cz cnc.php) */
+  cncWidthMm: number;
+  /** Whether `lengthMm < widthMm` and truhlarske-prirezy.cz rotates the panel 90° CCW in CNC machine view */
+  cncRotated90: boolean;
+  /** ABS edge thicknesses mapped to CNC machine Hrana 1..4 on Horní plocha */
+  cncEdges: PanelCncEdges;
+  /** Orthonormal 3D basis of the CNC machine frame (equals frame3D when lengthMm >= widthMm; 90° CCW around axisZ when lengthMm < widthMm) */
+  cncFrame3D: PanelFrame3D;
   /** Axis-aligned 3D bounding box of this panel in cabinet world space */
   bounds3D: Box3D;
   /** CNC operations attached directly to this panel */
@@ -193,6 +203,64 @@ export function createPanelFrame3D(params: {
     },
     lengthMm: roundMm(spanV),
     widthMm: roundMm(spanU),
+  };
+}
+
+export interface CncMachineFrameResult {
+  cncFrame3D: PanelFrame3D;
+  cncLengthMm: number;
+  cncWidthMm: number;
+  cncRotated90: boolean;
+  cncEdges: PanelCncEdges;
+}
+
+/**
+ * Derives `truhlarske-prirezy.cz`'s mandatory `max(sirka, vyska) × min(sirka, vyska)` CNC machine
+ * coordinate frame from a panel's finished cut-grain frame (`frame3D`, `lengthMm`, `widthMm`, `edges`).
+ *
+ * Empirically verified against `truhlarske-prirezy.cz` (`cnc.php` / `cnc-generate-image.php`):
+ * - When `lengthMm >= widthMm`: identity (`cncFrame3D === frame3D`, `cncEdges === edges`, `cncRotated90 === false`).
+ * - When `lengthMm < widthMm`: 90° counter-clockwise (CCW) rotation in-plane around `+axisZ`
+ *   (keeping `Horní` unchanged and `Spodní` `[0, 0]` top-left):
+ *   - `cncOrigin = origin + widthMm * axisY`
+ *   - `cncAxisX = -axisY`, `cncAxisY = +axisX`, `cncAxisZ = +axisZ`
+ *   - `cncLengthMm = widthMm`, `cncWidthMm = lengthMm`
+ *   - Cut H4 → CNC H1, Cut H1 → CNC H2, Cut H2 → CNC H3, Cut H3 → CNC H4.
+ */
+export function createCncMachineFrame(
+  frame3D: PanelFrame3D,
+  lengthMm: number,
+  widthMm: number,
+  edges: PanelCncEdges,
+): CncMachineFrameResult {
+  if (lengthMm >= widthMm) {
+    return {
+      cncFrame3D: frame3D,
+      cncLengthMm: roundMm(lengthMm),
+      cncWidthMm: roundMm(widthMm),
+      cncRotated90: false,
+      cncEdges: edges,
+    };
+  }
+
+  const shiftedOrigin = addVec(frame3D.origin, scaleVec(frame3D.axisY, widthMm));
+  const negY = scaleVec(frame3D.axisY, -1);
+  return {
+    cncFrame3D: {
+      origin: vec3(shiftedOrigin.x, shiftedOrigin.y, shiftedOrigin.z),
+      axisX: vec3(negY.x, negY.y, negY.z),
+      axisY: vec3(frame3D.axisX.x, frame3D.axisX.y, frame3D.axisX.z),
+      axisZ: vec3(frame3D.axisZ.x, frame3D.axisZ.y, frame3D.axisZ.z),
+    },
+    cncLengthMm: roundMm(widthMm),
+    cncWidthMm: roundMm(lengthMm),
+    cncRotated90: true,
+    cncEdges: {
+      hrana1Mm: edges.hrana4Mm,
+      hrana2Mm: edges.hrana1Mm,
+      hrana3Mm: edges.hrana2Mm,
+      hrana4Mm: edges.hrana3Mm,
+    },
   };
 }
 
@@ -585,9 +653,11 @@ export function projectWorldGroove(params: {
  * `Řezání drážky` operation in panel-local `Horní` coordinates (`X ∈ [0..lengthMm]`, `Y ∈ [0..widthMm]`, `Z ∈ [0..thicknessMm]`).
  */
 export function getGrooveLocalBounds3D(
-  panel: Pick<CalculatedPanel, 'lengthMm' | 'widthMm' | 'thicknessMm'>,
+  panel: Pick<CalculatedPanel, 'lengthMm' | 'widthMm' | 'thicknessMm'> &
+    Partial<Pick<CalculatedPanel, 'cncLengthMm' | 'cncWidthMm'>>,
   op: CncOperation,
 ): Box3D {
+  const activeWidthMm = panel.cncWidthMm ?? panel.widthMm;
   const halfWidth = (op.Šířka ?? 0) / 2;
   const grooveDepth = op.Z ?? 0;
   const grooveLen = op['d / hl'] ?? 0;
@@ -625,8 +695,8 @@ export function getGrooveLocalBounds3D(
       break;
   }
 
-  const yHorniMin = op.Plocha === 'Horní' ? yFaceMin : panel.widthMm - yFaceMax;
-  const yHorniMax = op.Plocha === 'Horní' ? yFaceMax : panel.widthMm - yFaceMin;
+  const yHorniMin = op.Plocha === 'Horní' ? yFaceMin : activeWidthMm - yFaceMax;
+  const yHorniMax = op.Plocha === 'Horní' ? yFaceMax : activeWidthMm - yFaceMin;
   const zMin = op.Plocha === 'Horní' ? panel.thicknessMm - grooveDepth : 0;
   const zMax = op.Plocha === 'Horní' ? panel.thicknessMm : grooveDepth;
 
@@ -641,20 +711,24 @@ export function getGrooveLocalBounds3D(
 }
 
 /**
- * Reconstructs the 3D world geometry of any CNC operation on a calculated panel.
+ * Reconstructs the 3D world geometry of any CNC operation on a calculated panel
+ * using the panel's authoritative CNC machine coordinate frame (`cncFrame3D`, `cncWidthMm`).
  */
 export function operationToWorld3D(
-  panel: Pick<CalculatedPanel, 'frame3D' | 'lengthMm' | 'widthMm' | 'thicknessMm'>,
+  panel: Pick<CalculatedPanel, 'frame3D' | 'lengthMm' | 'widthMm' | 'thicknessMm'> &
+    Partial<Pick<CalculatedPanel, 'cncFrame3D' | 'cncLengthMm' | 'cncWidthMm'>>,
   op: CncOperation,
 ): WorldOperationGeometry {
-  const { frame3D, widthMm, thicknessMm } = panel;
-  const { xHorni, yHorni } = faceCoordsToHorni(op.Plocha, op.X, op.Y, widthMm);
+  const activeFrame = panel.cncFrame3D ?? panel.frame3D;
+  const activeWidthMm = panel.cncWidthMm ?? panel.widthMm;
+  const { thicknessMm } = panel;
+  const { xHorni, yHorni } = faceCoordsToHorni(op.Plocha, op.X, op.Y, activeWidthMm);
 
   if (op.Typ === 'Průchozí' || op.Typ === 'Neprůchozí') {
     const zEntry = op.Plocha === 'Horní' ? thicknessMm : 0;
-    const axisWorld = op.Plocha === 'Horní' ? scaleVec(frame3D.axisZ, -1) : frame3D.axisZ;
+    const axisWorld = op.Plocha === 'Horní' ? scaleVec(activeFrame.axisZ, -1) : activeFrame.axisZ;
     const depthMm = op.Typ === 'Průchozí' ? thicknessMm : (op['d / hl'] ?? 0);
-    const entryPointWorld = localToWorld(frame3D, xHorni, yHorni, zEntry);
+    const entryPointWorld = localToWorld(activeFrame, xHorni, yHorni, zEntry);
     const endPointWorld = addVec(entryPointWorld, scaleVec(axisWorld, depthMm));
     return {
       kind: 'face-hole',
@@ -670,9 +744,9 @@ export function operationToWorld3D(
   if (op.Typ === 'Jen vrtání' || op.Typ === 'Kolík 8x35') {
     const edge = (op.Hrana as CncEdgeName | null) ?? 'Hrana 1';
     const zLocal = op.Z ?? thicknessMm / 2;
-    const axisWorld = getEdgeInwardAxisWorld(frame3D, edge);
+    const axisWorld = getEdgeInwardAxisWorld(activeFrame, edge);
     const depthMm = op.Typ === 'Kolík 8x35' ? 20 : (op['d / hl'] ?? 0);
-    const entryPointWorld = localToWorld(frame3D, xHorni, yHorni, zLocal);
+    const entryPointWorld = localToWorld(activeFrame, xHorni, yHorni, zLocal);
     const endPointWorld = addVec(entryPointWorld, scaleVec(axisWorld, depthMm));
     return {
       kind: 'edge-hole',
@@ -697,9 +771,9 @@ export function operationToWorld3D(
   else if (dir === 'Y+') endFaceY += grooveLen;
   else if (dir === 'Y-') endFaceY -= grooveLen;
 
-  const endHorni = faceCoordsToHorni(op.Plocha, endFaceX, endFaceY, widthMm);
-  const entryPointWorld = localToWorld(frame3D, xHorni, yHorni, zFace);
-  const endPointWorld = localToWorld(frame3D, endHorni.xHorni, endHorni.yHorni, zFace);
+  const endHorni = faceCoordsToHorni(op.Plocha, endFaceX, endFaceY, activeWidthMm);
+  const entryPointWorld = localToWorld(activeFrame, xHorni, yHorni, zFace);
+  const endPointWorld = localToWorld(activeFrame, endHorni.xHorni, endHorni.yHorni, zFace);
   const axisWorld = normalizeVec(subVec(endPointWorld, entryPointWorld));
 
   return {

@@ -1118,7 +1118,7 @@ function buildCabinetConnectionMarkers(
 
   for (const panel of panels) {
     if (panel.role === 'zada') continue;
-    const az = panel.frame3D.axisZ;
+    const az = panel.cncFrame3D.axisZ;
 
     for (const op of panel.cncOperations) {
       if (op.id.includes(':handle-') || op.id.includes(':hinge-cup-')) continue;
@@ -1131,7 +1131,7 @@ function buildCabinetConnectionMarkers(
         continue;
       }
 
-      const horni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.widthMm);
+      const horni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.cncWidthMm);
       const surfaces: Array<{
         faceName: 'Horní' | 'Spodní';
         zLocal: number;
@@ -1158,7 +1158,12 @@ function buildCabinetConnectionMarkers(
             ];
 
       for (const surf of surfaces) {
-        const localCenter = localToWorld(panel.frame3D, horni.xHorni, horni.yHorni, surf.zLocal);
+        const localCenter = localToWorld(
+          panel.cncFrame3D,
+          horni.xHorni,
+          horni.yHorni,
+          surf.zLocal,
+        );
         if (isCoveredByOtherPanel(localCenter, panel.id)) continue;
 
         const worldCenter = transformPointByPlacement(localCenter, W, D, placement);
@@ -3602,8 +3607,8 @@ function TechnicalDrawing2D({
       }
       for (const op of panel.cncOperations) {
         if (!isSystem32Op(op)) continue;
-        const horni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.widthMm);
-        const worldPt = localToWorld(panel.frame3D, horni.xHorni, horni.yHorni, 0);
+        const horni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.cncWidthMm);
+        const worldPt = localToWorld(panel.cncFrame3D, horni.xHorni, horni.yHorni, 0);
         const key = `${Math.round(worldPt.z * 2)}:${Math.round(worldPt.y * 2)}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -3664,9 +3669,9 @@ function TechnicalDrawing2D({
       for (const op of panel.cncOperations) {
         if (isSystem32Op(op)) continue;
         if (op.Typ !== 'Neprůchozí' || (op.Ø ?? 0) < 12) continue;
-        const horni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.widthMm);
+        const horni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.cncWidthMm);
         const worldPt = localToWorld(
-          panel.frame3D,
+          panel.cncFrame3D,
           horni.xHorni,
           horni.yHorni,
           op.Plocha === 'Horní' ? panel.thicknessMm : 0,

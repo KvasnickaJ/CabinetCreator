@@ -196,6 +196,7 @@ describe('Carcass geometry, cut list dimensions, back grooves/rabbets, edging & 
     expect(puda.widthMm).toBe(560);
 
     // Grooved Záda: width = 762.8 + 2 * 8 = 778.8 mm; height = (720 - 100 - 2 * 18.6) + 2 * 8 = 598.8 mm
+    expect(zada.grainOrientation).toBe('libovolne');
     expect(zada.widthMm).toBe(778.8);
     expect(zada.lengthMm).toBe(598.8);
     expect(zada.thicknessMm).toBe(3);
@@ -239,6 +240,7 @@ describe('Carcass geometry, cut list dimensions, back grooves/rabbets, edging & 
     expect(rDno.lengthMm).toBe(800);
     expect(rBokL.lengthMm).toBe(582.8);
     // Rabbeted Záda: width = (800 - 2 * 18.6) + 2 * 10 = 782.8 mm; height = 582.8 + 2 * 10 = 602.8 mm
+    expect(rZada.grainOrientation).toBe('libovolne');
     expect(rZada.widthMm).toBe(782.8);
     expect(rZada.lengthMm).toBe(602.8);
     expect(rZada.thicknessMm).toBe(12);

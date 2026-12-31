@@ -30,11 +30,14 @@ function buildMultiCabinetFixture() {
   const project = createDefaultProject();
   project.name = 'Kuchyňská linka test';
 
-  // Cabinet 1: split vertically with doors + StrongBox drawers + back in groove + factory dowels
+  // Cabinet 1: directional wood decor (H1145 Dub Bardolino, 'po-delce') split vertically
+  // with doors + StrongBox drawers + back in groove + factory dowels
   const cab1 = project.cabinets[0];
   cab1.widthMm = 900;
   cab1.heightMm = 820;
   cab1.depthMm = 560;
+  cab1.carcassMaterialId = 196;
+  cab1.frontMaterialId = 196;
   cab1.back.mode = 'v-drazce';
   cab1.joinery.dowelMode = 'kolik-installed';
   let tree = splitZoneNode(createEmptyInteriorZone(), 'zone-root', 'vertical', {

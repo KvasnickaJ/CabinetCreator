@@ -344,6 +344,16 @@ export function WorkshopPrintSheet({ calculation }: WorkshopPrintSheetProps) {
                     </div>
                   </div>
 
+                  {item.cncRotated90 && (
+                    <div
+                      data-testid="print-cnc-rotated-90-notice"
+                      className="rounded border border-slate-400 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-800"
+                    >
+                      CNC otočeno o 90°: {item.cncLengthMm} × {item.cncWidthMm} mm (stroj
+                      truhlarske-prirezy.cz) · Řez dle let: {item.lengthMm} × {item.widthMm} mm
+                    </div>
+                  )}
+
                   {panel && (
                     <CncPartViewerSvg
                       panels={[panel]}

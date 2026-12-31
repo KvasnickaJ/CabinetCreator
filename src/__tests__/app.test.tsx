@@ -2049,4 +2049,73 @@ describe('Cabinet Configurator App UI', () => {
       });
     }
   });
+
+  it('renders rotated max × min CNC machine frame notice for wide fixed-grain door and defaults solid-color panels to Libovolně', () => {
+    const project = createDefaultProject();
+    const cab = project.cabinets[0];
+    // Keep carcass in solid-color W960 SM Bílá (33, defaultGrainDirection === 'libovolne')
+    // and set front to directional wood H1145 Dub Bardolino (196, defaultGrainDirection === 'po-delce')
+    cab.widthMm = 1912;
+    cab.heightMm = 474.5;
+    cab.depthMm = 360;
+    cab.baseMode = 'boky-na-zem';
+    cab.plinth.heightMm = 0;
+    cab.plinth.includeFrontPlinthBoard = false;
+    cab.carcassMaterialId = 33;
+    cab.frontMaterialId = 196;
+    cab.grainOrientation = 'svisle';
+    cab.interior = setZoneFront(
+      createEmptyInteriorZone('zone-root'),
+      'zone-root',
+      createDefaultZoneDoorConfig({
+        openingSide: 'levá',
+        overlays: createDefaultFourSideOverlay('naložená'),
+        gapMm: 2,
+      }),
+    );
+
+    window.localStorage.setItem(
+      WORKSPACE_STORAGE_KEY,
+      JSON.stringify({
+        project,
+        selectedCabinetId: cab.id,
+      }),
+    );
+
+    render(<App />);
+
+    // 1. CNC SVG viewer: select wide short fixed-grain door (470.5 × 1908 mm) -> draws in 1908 × 470.5 mm with rotated 90° notice
+    fireEvent.click(screen.getByRole('button', { name: 'CNC výkres dílce' }));
+    const panelSelect = screen.getByLabelText('Dílec:') as HTMLSelectElement;
+    const doorOption = Array.from(panelSelect.options).find((o) =>
+      o.textContent?.includes('Dvířka'),
+    );
+    expect(doorOption).toBeDefined();
+    if (doorOption) {
+      fireEvent.change(panelSelect, { target: { value: doorOption.value } });
+    }
+
+    const cncNotice = screen.getByTestId('cnc-rotated-90-notice');
+    expect(cncNotice).toHaveTextContent('CNC otočeno o 90°: 1908 × 470.5 mm');
+    expect(cncNotice).toHaveTextContent('Řez dle let: 470.5 × 1908 mm');
+
+    const horniView = screen.getByTestId('cnc-face-view-Horní');
+    expect(horniView).toHaveTextContent('1908 × 470.5 × 18 mm');
+
+    // 2. Order Entry tab: solid-color carcass panels default to Libovolně while wood door shows Svisle + rotated CNC badge
+    fireEvent.click(screen.getByRole('tab', { name: 'Zadání do truhlarske-prirezy.cz' }));
+    const orderSection = screen.getByLabelText('Zadání do truhlarske-prirezy.cz');
+    expect(within(orderSection).getAllByText('Libovolně').length).toBeGreaterThanOrEqual(4);
+    expect(within(orderSection).getByText('Svisle')).toBeInTheDocument();
+
+    fireEvent.click(within(orderSection).getByRole('button', { name: 'Rozbalit všechna CNC' }));
+    const orderNotice = within(orderSection).getByTestId('order-cnc-rotated-90-notice');
+    expect(orderNotice).toHaveTextContent('CNC otočeno o 90°: 1908 × 470.5 mm');
+
+    // 3. Workshop print sheet renders the rotated 90° notice on the printed CNC card
+    const printSheet = screen.getByTestId('workshop-print-sheet');
+    expect(within(printSheet).getByTestId('print-cnc-rotated-90-notice')).toHaveTextContent(
+      'CNC otočeno o 90°: 1908 × 470.5 mm',
+    );
+  });
 });

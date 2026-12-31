@@ -19,6 +19,7 @@ import {
   type Box3D,
   type CalculatedPanel,
   computePanelWorldBox3D,
+  createCncMachineFrame,
   createPanelFrame3D,
   dotVec,
   getEdgeOutwardNormalWorld,
@@ -142,20 +143,22 @@ function resolveEffectivePlinthHeightMm(cabinet: CabinetConfig): number {
  * - horizontal left-to-right (`worldX`) for horizontal panels (`dno`, `puda`, `trnoz`) and plinth strip (`sokl`)
  */
 function resolvePanelRotation(params: {
+  panelKey: string;
   role: CabinetPartRole;
   cabinet: CabinetConfig;
   material: MaterialItem;
   spanU: number;
   spanV: number;
 }): { grainOrientation: PanelGrainOrientation; rotate90: boolean } {
-  const { role, cabinet, material, spanU, spanV } = params;
-  const explicitOverride = cabinet.panelGrainOverrides[role];
+  const { panelKey, role, cabinet, material, spanU, spanV } = params;
+  const explicitOverride =
+    cabinet.panelKeyGrainOverrides?.[panelKey] ?? cabinet.panelGrainOverrides[role];
   const isVerticalCanonical = role === 'bok-levy' || role === 'bok-pravy' || role === 'zada';
 
   let effectiveOrientation: PanelGrainOrientation;
   if (explicitOverride) {
     effectiveOrientation = explicitOverride;
-  } else if (material.defaultGrainDirection === 'libovolne' && cabinet.grainOrientation === 'libovolne') {
+  } else if (material.defaultGrainDirection === 'libovolne') {
     effectiveOrientation = 'libovolne';
   } else if (isVerticalCanonical) {
     effectiveOrientation = cabinet.grainOrientation;
@@ -269,6 +272,7 @@ function instantiatePanel(params: {
   } = params;
 
   const { grainOrientation, rotate90 } = resolvePanelRotation({
+    panelKey,
     role,
     cabinet,
     material,
@@ -298,6 +302,7 @@ function instantiatePanel(params: {
   const cutLengthMm = roundMm(lengthMm - edges.hrana4Mm - edges.hrana2Mm);
   const cutWidthMm = roundMm(widthMm - edges.hrana1Mm - edges.hrana3Mm);
   const bounds3D: Box3D = computePanelWorldBox3D(frame, lengthMm, widthMm, material.thicknessMm);
+  const cncMachine = createCncMachineFrame(frame, lengthMm, widthMm, edges);
 
   return {
     id: `${cabinet.id}:${panelKey}`,
@@ -316,6 +321,7 @@ function instantiatePanel(params: {
     edges,
     quantity: 1,
     frame3D: frame,
+    ...cncMachine,
     bounds3D,
     cncOperations: [],
     materialMaxX: material.maxX,
@@ -727,8 +733,8 @@ export function buildCarcassPanels(
     const leftGroove = projectWorldGroove({
       id: `${bokLevy.id}:back-groove`,
       partId: bokLevy.id,
-      frame: bokLevy.frame3D,
-      widthMm: bokLevy.widthMm,
+      frame: bokLevy.cncFrame3D,
+      widthMm: bokLevy.cncWidthMm,
       thicknessMm: bokLevy.thicknessMm,
       worldStartCenter: vec3(tLeft, ySideGrooveStart, backCenterlineZMm),
       worldEndCenter: vec3(tLeft, ySideGrooveEnd, backCenterlineZMm),
@@ -743,8 +749,8 @@ export function buildCarcassPanels(
     const rightGroove = projectWorldGroove({
       id: `${bokPravy.id}:back-groove`,
       partId: bokPravy.id,
-      frame: bokPravy.frame3D,
-      widthMm: bokPravy.widthMm,
+      frame: bokPravy.cncFrame3D,
+      widthMm: bokPravy.cncWidthMm,
       thicknessMm: bokPravy.thicknessMm,
       worldStartCenter: vec3(roundMm(W - tRight), ySideGrooveStart, backCenterlineZMm),
       worldEndCenter: vec3(roundMm(W - tRight), ySideGrooveEnd, backCenterlineZMm),
@@ -761,8 +767,8 @@ export function buildCarcassPanels(
     const bottomGroove = projectWorldGroove({
       id: `${dno.id}:back-groove`,
       partId: dno.id,
-      frame: dno.frame3D,
-      widthMm: dno.widthMm,
+      frame: dno.cncFrame3D,
+      widthMm: dno.cncWidthMm,
       thicknessMm: dno.thicknessMm,
       worldStartCenter: vec3(xBottomGrooveStart, roundMm(hPlinth + tBottom), backCenterlineZMm),
       worldEndCenter: vec3(xBottomGrooveEnd, roundMm(hPlinth + tBottom), backCenterlineZMm),
@@ -783,8 +789,8 @@ export function buildCarcassPanels(
       const topGroove = projectWorldGroove({
         id: `${groovedTopTarget.id}:back-groove`,
         partId: groovedTopTarget.id,
-        frame: groovedTopTarget.frame3D,
-        widthMm: groovedTopTarget.widthMm,
+        frame: groovedTopTarget.cncFrame3D,
+        widthMm: groovedTopTarget.cncWidthMm,
         thicknessMm: groovedTopTarget.thicknessMm,
         worldStartCenter: vec3(
           xTopGrooveStart,

@@ -69,12 +69,17 @@ function makeStandardCabinet(overrides: Partial<CabinetConfig> = {}): CabinetCon
 
 function cloneFirstPanel(ops: CncOperation[], overrides: Partial<CalculatedPanel> = {}): CalculatedPanel {
   const base = calculateCabinet(makeStandardCabinet()).panels[0];
+  const lengthMm = overrides.lengthMm ?? 600;
+  const widthMm = overrides.widthMm ?? 400;
   return {
     ...base,
     id: 'test-panel',
     name: 'Testovací bok',
-    lengthMm: 600,
-    widthMm: 400,
+    lengthMm,
+    widthMm,
+    cncLengthMm: overrides.cncLengthMm ?? Math.max(lengthMm, widthMm),
+    cncWidthMm: overrides.cncWidthMm ?? Math.min(lengthMm, widthMm),
+    cncRotated90: overrides.cncRotated90 ?? lengthMm < widthMm,
     thicknessMm: 18,
     materialMaxX: 2800,
     materialMaxY: 2070,

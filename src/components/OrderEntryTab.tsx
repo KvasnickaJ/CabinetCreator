@@ -542,9 +542,21 @@ export function OrderEntryTab({
                           <tr className="bg-slate-50/90">
                             <td colSpan={8} className="px-4 py-3">
                               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-semibold text-slate-800">
-                                  CNC operace pro dílec „{item.name}“ ({totalCncForPanel})
-                                </span>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold text-slate-800">
+                                    CNC operace pro dílec „{item.name}“ ({totalCncForPanel})
+                                  </span>
+                                  {item.cncRotated90 && totalCncForPanel > 0 && (
+                                    <span
+                                      data-testid="order-cnc-rotated-90-notice"
+                                      className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900"
+                                    >
+                                      CNC otočeno o 90°: {item.cncLengthMm} × {item.cncWidthMm} mm
+                                      (stroj truhlarske-prirezy.cz) · Řez dle let: {item.lengthMm}{' '}
+                                      × {item.widthMm} mm
+                                    </span>
+                                  )}
+                                </div>
                                 {totalCncForPanel > 0 && (
                                   <button
                                     type="button"

@@ -60,8 +60,8 @@ function SingleFaceSvg({
   onHoverOp,
   printMode = false,
 }: SingleFaceSvgProps) {
-  const L = Math.max(10, panel.lengthMm);
-  const W = Math.max(10, panel.widthMm);
+  const L = Math.max(10, panel.cncLengthMm);
+  const W = Math.max(10, panel.cncWidthMm);
 
   const svgW = 540;
   const svgH = 340;
@@ -99,10 +99,10 @@ function SingleFaceSvg({
   const stripThick = 7;
   const stripGap = 2;
 
-  const topEdgeVal = panel.edges.hrana3Mm;
-  const bottomEdgeVal = panel.edges.hrana1Mm;
-  const leftEdgeVal = panel.edges.hrana4Mm;
-  const rightEdgeVal = panel.edges.hrana2Mm;
+  const topEdgeVal = panel.cncEdges.hrana3Mm;
+  const bottomEdgeVal = panel.cncEdges.hrana1Mm;
+  const leftEdgeVal = panel.cncEdges.hrana4Mm;
+  const rightEdgeVal = panel.cncEdges.hrana2Mm;
 
   const topColor = getEdgeStripColor(topEdgeVal);
   const bottomColor = getEdgeStripColor(bottomEdgeVal);
@@ -139,7 +139,7 @@ function SingleFaceSvg({
           </span>
         </span>
         <span className="tabular-nums text-slate-600">
-          {panel.lengthMm} × {panel.widthMm} × {panel.thicknessMm} mm
+          {panel.cncLengthMm} × {panel.cncWidthMm} × {panel.thicknessMm} mm
         </span>
       </div>
 
@@ -278,6 +278,34 @@ function SingleFaceSvg({
             >
               Směr vláken: libovolně
             </text>
+          ) : panel.cncRotated90 ? (
+            <g opacity={0.55}>
+              <line
+                x1={leftX + rectW / 2}
+                y1={topY + rectH * 0.22}
+                x2={leftX + rectW / 2}
+                y2={topY + rectH * 0.78}
+                stroke="#a16207"
+                strokeWidth="1.2"
+              />
+              <polygon
+                points={`${leftX + rectW / 2},${topY + rectH * 0.22} ${leftX + rectW / 2 - 3.5},${topY + rectH * 0.22 + 6} ${leftX + rectW / 2 + 3.5},${topY + rectH * 0.22 + 6}`}
+                fill="#a16207"
+              />
+              <polygon
+                points={`${leftX + rectW / 2},${topY + rectH * 0.78} ${leftX + rectW / 2 - 3.5},${topY + rectH * 0.78 - 6} ${leftX + rectW / 2 + 3.5},${topY + rectH * 0.78 - 6}`}
+                fill="#a16207"
+              />
+              <text
+                x={leftX + rectW / 2 + 8}
+                y={topY + rectH / 2 + 3}
+                textAnchor="start"
+                fontSize="10"
+                fill="#854d0e"
+              >
+                Léta / vlákna ({panel.grainOrientation}, CNC 90°)
+              </text>
+            </g>
           ) : (
             <g opacity={0.55}>
               <line
@@ -533,6 +561,16 @@ export function CncPartViewerSvg({
             {selectedPanel.thicknessMm} mm · Řezný rozměr bez hran:{' '}
             {selectedPanel.cutLengthMm} × {selectedPanel.cutWidthMm} mm
           </p>
+          {selectedPanel.cncRotated90 && (
+            <div
+              data-testid="cnc-rotated-90-notice"
+              className="mt-1 inline-flex flex-wrap items-center gap-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900"
+            >
+              CNC otočeno o 90°: {selectedPanel.cncLengthMm} × {selectedPanel.cncWidthMm} mm
+              (stroj truhlarske-prirezy.cz) · Řez dle let: {selectedPanel.lengthMm} ×{' '}
+              {selectedPanel.widthMm} mm
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

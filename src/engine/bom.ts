@@ -78,6 +78,14 @@ export interface MergedCutListItem {
   cutWidthMm: number;
   grainOrientation: PanelGrainOrientation;
   edges: PanelCncEdges;
+  /** CNC machine X dimension in mm (`Math.max(lengthMm, widthMm)`) */
+  cncLengthMm: number;
+  /** CNC machine Y dimension in mm (`Math.min(lengthMm, widthMm)`) */
+  cncWidthMm: number;
+  /** True when `lengthMm < widthMm` and CNC coordinates are rotated 90° CCW to max × min */
+  cncRotated90: boolean;
+  /** ABS edge thicknesses mapped to CNC machine Hrana 1..4 */
+  cncEdges: PanelCncEdges;
   quantity: number;
   /** Template CNC operations for a single panel of this merged group */
   cncOperations: CncOperation[];
@@ -200,6 +208,10 @@ export function mergeCutList(contributions: CabinetBomContribution[]): MergedCut
           cutWidthMm: panel.cutWidthMm,
           grainOrientation: panel.grainOrientation,
           edges: { ...panel.edges },
+          cncLengthMm: panel.cncLengthMm,
+          cncWidthMm: panel.cncWidthMm,
+          cncRotated90: panel.cncRotated90,
+          cncEdges: { ...panel.cncEdges },
           quantity: panelQty,
           cncOperations: panel.cncOperations.map((op) => ({ ...op })),
         });

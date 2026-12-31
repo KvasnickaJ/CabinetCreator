@@ -348,11 +348,13 @@ describe('Pure Fronts Engine (Doors & StrongBox/StrongRoll Drawers)', () => {
     expect(celoPanels).toHaveLength(3);
 
     // Verify StrongBox cutting formulas: Dno = (NL - 7) × (LW - 75), Záda = (LW - 89) × (188 | 124 | 70)
+    expect(dnoPanels[0].grainOrientation).toBe('libovolne');
     expect(dnoPanels[0].lengthMm).toBe(450 - 7);
     expect(dnoPanels[0].widthMm).toBe(564 - 75);
     expect(dnoPanels[0].thicknessMm).toBe(16);
     expect(dnoPanels[0].edges).toEqual({ hrana1Mm: 0, hrana2Mm: 0, hrana3Mm: 0, hrana4Mm: 0 });
 
+    expect(zadaPanels[0].grainOrientation).toBe('libovolne');
     expect(zadaPanels[0].lengthMm).toBe(564 - 89);
     expect(zadaPanels[0].widthMm).toBe(188);
     expect(zadaPanels[0].edges).toEqual({ hrana1Mm: 0, hrana2Mm: 0, hrana3Mm: 0.45, hrana4Mm: 0 });

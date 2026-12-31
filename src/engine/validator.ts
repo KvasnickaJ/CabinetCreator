@@ -242,6 +242,8 @@ export function validateCabinet(input: ValidateCabinetInput): ValidationResult {
       });
     }
 
+    const cncLengthMm = panel.cncLengthMm ?? panel.lengthMm;
+    const cncWidthMm = panel.cncWidthMm ?? panel.widthMm;
     const ops = collectPanelOperations(panel, cncOperations);
     const faceHoles: NormalizedFaceHole[] = [];
     const edgeHoles: NormalizedEdgeHole[] = [];
@@ -251,16 +253,16 @@ export function validateCabinet(input: ValidateCabinetInput): ValidationResult {
       if (op.Typ === 'Průchozí' || op.Typ === 'Neprůchozí') {
         const diameter = op.Ø ?? 0;
         const radius = diameter / 2;
-        const { xHorni, yHorni } = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.widthMm);
+        const { xHorni, yHorni } = faceCoordsToHorni(op.Plocha, op.X, op.Y, cncWidthMm);
         const through = op.Typ === 'Průchozí';
         const depth = through ? panel.thicknessMm : (op['d / hl'] ?? 0);
 
         if (
           radius <= 0 ||
           xHorni - radius < -EPS ||
-          xHorni + radius > panel.lengthMm + EPS ||
+          xHorni + radius > cncLengthMm + EPS ||
           yHorni - radius < -EPS ||
-          yHorni + radius > panel.widthMm + EPS
+          yHorni + radius > cncWidthMm + EPS
         ) {
           issues.push({
             code: 'HOLE_OUT_OF_BOUNDS',
@@ -269,7 +271,7 @@ export function validateCabinet(input: ValidateCabinetInput): ValidationResult {
             panelId: panel.id,
             panelName: panel.name,
             operationIds: [op.id],
-            message: `Vrtání do plochy (${op.Plocha}, X=${op.X}, Y=${op.Y}, Ø=${diameter} mm) na dílci „${panel.name}“ zasahuje mimo hranice dílce (${panel.lengthMm} × ${panel.widthMm} mm).`,
+            message: `Vrtání do plochy (${op.Plocha}, X=${op.X}, Y=${op.Y}, Ø=${diameter} mm) na dílci „${panel.name}“ zasahuje mimo hranice dílce (${cncLengthMm} × ${cncWidthMm} mm).`,
           });
         }
 
@@ -329,37 +331,37 @@ export function validateCabinet(input: ValidateCabinetInput): ValidationResult {
             edgePosOutOfBounds =
               Math.abs(op.Y) > EPS ||
               op.X - radius < -EPS ||
-              op.X + radius > panel.lengthMm + EPS ||
-              depth > panel.widthMm - MIN_RESIDUAL_SKIN_MM + EPS;
+              op.X + radius > cncLengthMm + EPS ||
+              depth > cncWidthMm - MIN_RESIDUAL_SKIN_MM + EPS;
             ySegMin = 0;
             ySegMax = depth;
             break;
           case 'Hrana 3':
             edgePosOutOfBounds =
-              Math.abs(op.Y - panel.widthMm) > EPS ||
+              Math.abs(op.Y - cncWidthMm) > EPS ||
               op.X - radius < -EPS ||
-              op.X + radius > panel.lengthMm + EPS ||
-              depth > panel.widthMm - MIN_RESIDUAL_SKIN_MM + EPS;
-            ySegMin = panel.widthMm - depth;
-            ySegMax = panel.widthMm;
+              op.X + radius > cncLengthMm + EPS ||
+              depth > cncWidthMm - MIN_RESIDUAL_SKIN_MM + EPS;
+            ySegMin = cncWidthMm - depth;
+            ySegMax = cncWidthMm;
             break;
           case 'Hrana 4':
             edgePosOutOfBounds =
               Math.abs(op.X) > EPS ||
               op.Y - radius < -EPS ||
-              op.Y + radius > panel.widthMm + EPS ||
-              depth > panel.lengthMm - MIN_RESIDUAL_SKIN_MM + EPS;
+              op.Y + radius > cncWidthMm + EPS ||
+              depth > cncLengthMm - MIN_RESIDUAL_SKIN_MM + EPS;
             xSegMin = 0;
             xSegMax = depth;
             break;
           case 'Hrana 2':
             edgePosOutOfBounds =
-              Math.abs(op.X - panel.lengthMm) > EPS ||
+              Math.abs(op.X - cncLengthMm) > EPS ||
               op.Y - radius < -EPS ||
-              op.Y + radius > panel.widthMm + EPS ||
-              depth > panel.lengthMm - MIN_RESIDUAL_SKIN_MM + EPS;
-            xSegMin = panel.lengthMm - depth;
-            xSegMax = panel.lengthMm;
+              op.Y + radius > cncWidthMm + EPS ||
+              depth > cncLengthMm - MIN_RESIDUAL_SKIN_MM + EPS;
+            xSegMin = cncLengthMm - depth;
+            xSegMax = cncLengthMm;
             break;
         }
 
@@ -395,9 +397,9 @@ export function validateCabinet(input: ValidateCabinetInput): ValidationResult {
 
         if (
           bounds.minX < -EPS ||
-          bounds.maxX > panel.lengthMm + EPS ||
+          bounds.maxX > cncLengthMm + EPS ||
           bounds.minY < -EPS ||
-          bounds.maxY > panel.widthMm + EPS
+          bounds.maxY > cncWidthMm + EPS
         ) {
           issues.push({
             code: 'GROOVE_OUT_OF_BOUNDS',
@@ -406,7 +408,7 @@ export function validateCabinet(input: ValidateCabinetInput): ValidationResult {
             panelId: panel.id,
             panelName: panel.name,
             operationIds: [op.id],
-            message: `Drážka (${op.Plocha}, X=${op.X}, Y=${op.Y}, šířka ${op.Šířka ?? 0} mm) na dílci „${panel.name}“ přesahuje obrys dílce (${panel.lengthMm} × ${panel.widthMm} mm).`,
+            message: `Drážka (${op.Plocha}, X=${op.X}, Y=${op.Y}, šířka ${op.Šířka ?? 0} mm) na dílci „${panel.name}“ přesahuje obrys dílce (${cncLengthMm} × ${cncWidthMm} mm).`,
           });
         }
 

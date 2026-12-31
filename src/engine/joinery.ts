@@ -234,7 +234,7 @@ function chooseCamHousingFace(
 }
 
 export function resolveMatingFaceOnPanel(facePanel: CalculatedPanel, seamPointWorld: Vec3): CncFace {
-  const local = worldToLocal(facePanel.frame3D, seamPointWorld);
+  const local = worldToLocal(facePanel.cncFrame3D, seamPointWorld);
   return Math.abs(local.zLocal - facePanel.thicknessMm) <= Math.abs(local.zLocal)
     ? 'Horní'
     : 'Spodní';
@@ -274,7 +274,7 @@ export function projectSeamJoinery(spec: SeamJoinerySpec): JoineryBuildResult {
     const dowelEdgeOp = projectWorldEdgeHole({
       id: `${dowelPairId}:edge`,
       partId: edgePanel.id,
-      frame: edgePanel.frame3D,
+      frame: edgePanel.cncFrame3D,
       worldEntryPoint: dowelSeamWorld,
       inwardDirWorld: inwardIntoEdgePanel,
       mode: isInstalledDowel ? 'Kolík 8x35' : 'Jen vrtání',
@@ -289,8 +289,8 @@ export function projectSeamJoinery(spec: SeamJoinerySpec): JoineryBuildResult {
     const dowelFaceOp = projectWorldFaceHole({
       id: `${dowelPairId}:face`,
       partId: facePanel.id,
-      frame: facePanel.frame3D,
-      widthMm: facePanel.widthMm,
+      frame: facePanel.cncFrame3D,
+      widthMm: facePanel.cncWidthMm,
       thicknessMm: facePanel.thicknessMm,
       worldEntryPoint: dowelSeamWorld,
       face: matingFace,
@@ -339,7 +339,7 @@ export function projectSeamJoinery(spec: SeamJoinerySpec): JoineryBuildResult {
       const confEdgeOp = projectWorldEdgeHole({
         id: `${confPairId}:edge`,
         partId: edgePanel.id,
-        frame: edgePanel.frame3D,
+        frame: edgePanel.cncFrame3D,
         worldEntryPoint: fastSeamWorld,
         inwardDirWorld: inwardIntoEdgePanel,
         mode: 'Jen vrtání',
@@ -352,8 +352,8 @@ export function projectSeamJoinery(spec: SeamJoinerySpec): JoineryBuildResult {
       const confFaceOp = projectWorldFaceHole({
         id: `${confPairId}:face`,
         partId: facePanel.id,
-        frame: facePanel.frame3D,
-        widthMm: facePanel.widthMm,
+        frame: facePanel.cncFrame3D,
+        widthMm: facePanel.cncWidthMm,
         thicknessMm: facePanel.thicknessMm,
         worldEntryPoint: fastSeamWorld,
         face: 'Horní',
@@ -387,8 +387,8 @@ export function projectSeamJoinery(spec: SeamJoinerySpec): JoineryBuildResult {
       const boltFaceOp = projectWorldFaceHole({
         id: `${excPairId}:bolt-face`,
         partId: facePanel.id,
-        frame: facePanel.frame3D,
-        widthMm: facePanel.widthMm,
+        frame: facePanel.cncFrame3D,
+        widthMm: facePanel.cncWidthMm,
         thicknessMm: facePanel.thicknessMm,
         worldEntryPoint: fastSeamWorld,
         face: boltFace,
@@ -404,7 +404,7 @@ export function projectSeamJoinery(spec: SeamJoinerySpec): JoineryBuildResult {
       const boltEdgeOp = projectWorldEdgeHole({
         id: `${excPairId}:bolt-edge`,
         partId: edgePanel.id,
-        frame: edgePanel.frame3D,
+        frame: edgePanel.cncFrame3D,
         worldEntryPoint: fastSeamWorld,
         inwardDirWorld: inwardIntoEdgePanel,
         mode: 'Jen vrtání',
@@ -424,14 +424,14 @@ export function projectSeamJoinery(spec: SeamJoinerySpec): JoineryBuildResult {
           : -edgePanel.thicknessMm / 2;
       const camFaceEntryWorld = addVec(
         camMidWorld,
-        scaleVec(edgePanel.frame3D.axisZ, zOffsetFromMid),
+        scaleVec(edgePanel.cncFrame3D.axisZ, zOffsetFromMid),
       );
 
       const camHousingOp = projectWorldFaceHole({
         id: `${excPairId}:cam-housing`,
         partId: edgePanel.id,
-        frame: edgePanel.frame3D,
-        widthMm: edgePanel.widthMm,
+        frame: edgePanel.cncFrame3D,
+        widthMm: edgePanel.cncWidthMm,
         thicknessMm: edgePanel.thicknessMm,
         worldEntryPoint: camFaceEntryWorld,
         face: camHousingFace,
@@ -812,16 +812,18 @@ function isTopDowelSafeOnDno(
   dowelDiameterMm: number,
   faceDepthMm: number,
 ): boolean {
-  const local = worldToLocal(dno.frame3D, vec3(worldX, worldY, worldZ));
+  const local = worldToLocal(dno.cncFrame3D, vec3(worldX, worldY, worldZ));
   const xHorni = roundMm(local.xHorni);
   const yHorni = roundMm(local.yHorni);
   const r = dowelDiameterMm / 2;
 
   if (
-    xHorni - r < 45 ||
-    xHorni + r > dno.lengthMm - 45 ||
+    worldX - r < dno.bounds3D.minX + 45 ||
+    worldX + r > dno.bounds3D.maxX - 45 ||
+    xHorni - r < 2 ||
+    xHorni + r > dno.cncLengthMm - 2 ||
     yHorni - r < 2 ||
-    yHorni + r > dno.widthMm - 2
+    yHorni + r > dno.cncWidthMm - 2
   ) {
     return false;
   }
@@ -833,7 +835,7 @@ function isTopDowelSafeOnDno(
   for (const op of dno.cncOperations) {
     if (op.Typ === 'Průchozí' || op.Typ === 'Neprůchozí') {
       const otherR = (op.Ø ?? 0) / 2;
-      const otherHorni = faceCoordsToHorni(op.Plocha, op.X, op.Y, dno.widthMm);
+      const otherHorni = faceCoordsToHorni(op.Plocha, op.X, op.Y, dno.cncWidthMm);
       if (Math.hypot(xHorni - otherHorni.xHorni, yHorni - otherHorni.yHorni) >= r + otherR + 2) {
         continue;
       }
@@ -919,7 +921,8 @@ export function buildPlinthTopDowels(params: {
     const zMid = roundMm((sokl.bounds3D.minZ + sokl.bounds3D.maxZ) / 2);
     if (zMid < dno.bounds3D.minZ + 6 || zMid > dno.bounds3D.maxZ - 6) continue;
 
-    const effectiveEdgeDepth = Math.min(rawDowelDepth, roundMm(sokl.widthMm - 4));
+    const soklHeightMm = roundMm(sokl.bounds3D.maxY - sokl.bounds3D.minY);
+    const effectiveEdgeDepth = Math.min(rawDowelDepth, roundMm(soklHeightMm - 4));
     if (effectiveEdgeDepth < 16) continue;
 
     const count = Math.max(1, Math.floor((spanX - 100) / 350));

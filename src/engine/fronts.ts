@@ -47,6 +47,7 @@ import {
   type Box3D,
   type CalculatedPanel,
   computePanelWorldBox3D,
+  createCncMachineFrame,
   createPanelFrame3D,
   dotVec,
   faceCoordsToHorni,
@@ -611,10 +612,7 @@ function resolveFrontPanelRotation(params: {
   let effectiveOrientation: PanelGrainOrientation;
   if (explicitOverride) {
     effectiveOrientation = explicitOverride;
-  } else if (
-    material.defaultGrainDirection === 'libovolne' &&
-    cabinet.grainOrientation === 'libovolne'
-  ) {
+  } else if (material.defaultGrainDirection === 'libovolne') {
     effectiveOrientation = 'libovolne';
   } else if (isVerticalCanonical) {
     effectiveOrientation = cabinet.grainOrientation;
@@ -742,6 +740,7 @@ function instantiateFrontPanel(params: {
   const cutLengthMm = roundMm(lengthMm - edges.hrana4Mm - edges.hrana2Mm);
   const cutWidthMm = roundMm(widthMm - edges.hrana1Mm - edges.hrana3Mm);
   const bounds3D = computePanelWorldBox3D(frame, lengthMm, widthMm, material.thicknessMm);
+  const cncMachine = createCncMachineFrame(frame, lengthMm, widthMm, edges);
 
   return {
     id: `${cabinet.id}:${panelKey}`,
@@ -760,6 +759,7 @@ function instantiateFrontPanel(params: {
     edges,
     quantity: 1,
     frame3D: frame,
+    ...cncMachine,
     bounds3D,
     cncOperations: [],
     materialMaxX: material.maxX,
@@ -946,8 +946,8 @@ function projectHandleHoles(params: {
     const op = projectWorldFaceHole({
       id: `${panel.id}:handle-${idx + 1}`,
       partId: panel.id,
-      frame: panel.frame3D,
-      widthMm: panel.widthMm,
+      frame: panel.cncFrame3D,
+      widthMm: panel.cncWidthMm,
       thicknessMm: panel.thicknessMm,
       worldEntryPoint: pt,
       face: 'Horní',
@@ -1004,7 +1004,7 @@ function resolveAndProjectWallHoles(
     const maxOpposingBlindDepth = Math.floor((wallPanel.thicknessMm - 2) / 2);
 
     const enriched = wallHoles.map((hole) => {
-      const local = worldToLocal(wallPanel.frame3D, hole.worldPoint);
+      const local = worldToLocal(wallPanel.cncFrame3D, hole.worldPoint);
       return {
         hole,
         xHorni: roundMm(local.xHorni),
@@ -1051,7 +1051,7 @@ function resolveAndProjectWallHoles(
       for (const existing of wallPanel.cncOperations) {
         if (existing.Typ !== 'Průchozí' && existing.Typ !== 'Neprůchozí') continue;
         const otherR = (existing.Ø ?? 0) / 2;
-        const otherHorni = faceCoordsToHorni(existing.Plocha, existing.X, existing.Y, wallPanel.widthMm);
+        const otherHorni = faceCoordsToHorni(existing.Plocha, existing.X, existing.Y, wallPanel.cncWidthMm);
         const distXY = Math.hypot(item.xHorni - otherHorni.xHorni, item.yHorni - otherHorni.yHorni);
         if (distXY >= item.radius + otherR + 0.5) continue;
 
@@ -1089,8 +1089,8 @@ function resolveAndProjectWallHoles(
       const op = projectWorldFaceHole({
         id: item.hole.id,
         partId: wallPanel.id,
-        frame: wallPanel.frame3D,
-        widthMm: wallPanel.widthMm,
+        frame: wallPanel.cncFrame3D,
+        widthMm: wallPanel.cncWidthMm,
         thicknessMm: wallPanel.thicknessMm,
         worldEntryPoint: item.hole.worldPoint,
         face: item.makeThrough ? 'Horní' : item.hole.face,
@@ -1470,8 +1470,8 @@ export function buildZoneFronts(params: BuildZoneFrontsParams): FrontsBuildResul
           const cupOp = projectWorldFaceHole({
             id: cupOpId,
             partId: doorPanel.id,
-            frame: doorPanel.frame3D,
-            widthMm: doorPanel.widthMm,
+            frame: doorPanel.cncFrame3D,
+            widthMm: doorPanel.cncWidthMm,
             thicknessMm: doorPanel.thicknessMm,
             worldEntryPoint: cupWorldPt,
             face: 'Horní',

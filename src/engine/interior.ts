@@ -32,6 +32,7 @@ import {
   type Box3D,
   type CalculatedPanel,
   computePanelWorldBox3D,
+  createCncMachineFrame,
   createPanelFrame3D,
   dotVec,
   faceCoordsToHorni,
@@ -364,10 +365,7 @@ function resolveInteriorPanelRotation(params: {
   let effectiveOrientation: PanelGrainOrientation;
   if (explicitOverride) {
     effectiveOrientation = explicitOverride;
-  } else if (
-    material.defaultGrainDirection === 'libovolne' &&
-    cabinet.grainOrientation === 'libovolne'
-  ) {
+  } else if (material.defaultGrainDirection === 'libovolne') {
     effectiveOrientation = 'libovolne';
   } else if (isVerticalCanonical) {
     effectiveOrientation = cabinet.grainOrientation;
@@ -495,6 +493,7 @@ function instantiateInteriorPanel(params: {
   const cutLengthMm = roundMm(lengthMm - edges.hrana4Mm - edges.hrana2Mm);
   const cutWidthMm = roundMm(widthMm - edges.hrana1Mm - edges.hrana3Mm);
   const bounds3D = computePanelWorldBox3D(frame, lengthMm, widthMm, material.thicknessMm);
+  const cncMachine = createCncMachineFrame(frame, lengthMm, widthMm, edges);
 
   return {
     id: `${cabinet.id}:${panelKey}`,
@@ -513,6 +512,7 @@ function instantiateInteriorPanel(params: {
     edges,
     quantity: 1,
     frame3D: frame,
+    ...cncMachine,
     bounds3D,
     cncOperations: [],
     materialMaxX: material.maxX,
@@ -786,16 +786,16 @@ function wouldPinCollideWithExistingOps(
   diameterMm: number,
   depthMm: number,
 ): boolean {
-  const local = worldToLocal(panel.frame3D, worldPoint);
+  const local = worldToLocal(panel.cncFrame3D, worldPoint);
   const xHorni = roundMm(local.xHorni);
   const yHorni = roundMm(local.yHorni);
   const radius = diameterMm / 2;
 
   if (
     xHorni - radius < -EPS ||
-    xHorni + radius > panel.lengthMm + EPS ||
+    xHorni + radius > panel.cncLengthMm + EPS ||
     yHorni - radius < -EPS ||
-    yHorni + radius > panel.widthMm + EPS
+    yHorni + radius > panel.cncWidthMm + EPS
   ) {
     return true;
   }
@@ -814,7 +814,7 @@ function wouldPinCollideWithExistingOps(
   for (const op of panel.cncOperations) {
     if (op.Typ === 'Průchozí' || op.Typ === 'Neprůchozí') {
       const otherRadius = (op.Ø ?? 0) / 2;
-      const otherHorni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.widthMm);
+      const otherHorni = faceCoordsToHorni(op.Plocha, op.X, op.Y, panel.cncWidthMm);
       const distXY = Math.hypot(xHorni - otherHorni.xHorni, yHorni - otherHorni.yHorni);
       if (distXY >= radius + otherRadius + 1) continue;
 
@@ -842,14 +842,14 @@ function wouldPinCollideWithExistingOps(
         ySegMin = 0;
         ySegMax = otherDepth;
       } else if (edge === 'Hrana 3') {
-        ySegMin = panel.widthMm - otherDepth;
-        ySegMax = panel.widthMm;
+        ySegMin = panel.cncWidthMm - otherDepth;
+        ySegMax = panel.cncWidthMm;
       } else if (edge === 'Hrana 4') {
         xSegMin = 0;
         xSegMax = otherDepth;
       } else if (edge === 'Hrana 2') {
-        xSegMin = panel.lengthMm - otherDepth;
-        xSegMax = panel.lengthMm;
+        xSegMin = panel.cncLengthMm - otherDepth;
+        xSegMax = panel.cncLengthMm;
       }
       const clampedX = Math.max(xSegMin, Math.min(xHorni, xSegMax));
       const clampedY = Math.max(ySegMin, Math.min(yHorni, ySegMax));
@@ -1807,8 +1807,8 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
         const op = projectWorldFaceHole({
           id: `${wallPanel.id}:sys32-${pin.zoneId}-${pinIdx}`,
           partId: wallPanel.id,
-          frame: wallPanel.frame3D,
-          widthMm: wallPanel.widthMm,
+          frame: wallPanel.cncFrame3D,
+          widthMm: wallPanel.cncWidthMm,
           thicknessMm: wallPanel.thicknessMm,
           worldEntryPoint: worldPt,
           face: pin.face,
@@ -1859,8 +1859,8 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
         const op = projectWorldFaceHole({
           id: `${wallPanel.id}:sys32-through-${pinIdx}`,
           partId: wallPanel.id,
-          frame: wallPanel.frame3D,
-          widthMm: wallPanel.widthMm,
+          frame: wallPanel.cncFrame3D,
+          widthMm: wallPanel.cncWidthMm,
           thicknessMm: wallPanel.thicknessMm,
           worldEntryPoint: worldPt,
           face: 'Horní',
@@ -1897,8 +1897,8 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
         const op = projectWorldFaceHole({
           id: `${wallPanel.id}:sys32-${pin.zoneId}-${pinIdx}`,
           partId: wallPanel.id,
-          frame: wallPanel.frame3D,
-          widthMm: wallPanel.widthMm,
+          frame: wallPanel.cncFrame3D,
+          widthMm: wallPanel.cncWidthMm,
           thicknessMm: wallPanel.thicknessMm,
           worldEntryPoint: worldPt,
           face: pin.face,
@@ -1932,8 +1932,8 @@ export function buildInteriorLayout(params: BuildInteriorParams): InteriorBuildR
       const op = projectWorldFaceHole({
         id: `${wallPanel.id}:sys32-${pin.zoneId}-${pinIdx}`,
         partId: wallPanel.id,
-        frame: wallPanel.frame3D,
-        widthMm: wallPanel.widthMm,
+        frame: wallPanel.cncFrame3D,
+        widthMm: wallPanel.cncWidthMm,
         thicknessMm: wallPanel.thicknessMm,
         worldEntryPoint: worldPt,
         face: pin.face,
